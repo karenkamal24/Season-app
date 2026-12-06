@@ -30,7 +30,7 @@ class BagTypeController extends Controller
                 Response::HTTP_OK,
                 LangHelper::msg('bag_types_fetched'),
                 BagTypeResource::collection($bagTypes)
-            );
+            )->header('Cache-Control', 'public, max-age=300');
         } catch (\Exception $e) {
             return ApiResponse::error(LangHelper::msg('bag_types_fetch_failed') . ': ' . $e->getMessage());
         }

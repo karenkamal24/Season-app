@@ -241,7 +241,7 @@ class GeminiAIService
     {
         $prompt = $this->buildAnalysisPrompt($bagData);
 
-        $maxAttempts = 3;
+        $maxAttempts = 1;
         $attempt = 0;
 
         do {
@@ -251,7 +251,7 @@ class GeminiAIService
                 $response = $this->generateContent($prompt, [
                     'maxOutputTokens' => 8192,
                     'temperature' => 0.5,
-                ]);
+                ], 15);
 
                 // لو الرد اتقطع
                 if ($response['finish_reason'] === 'MAX_TOKENS') {
@@ -400,7 +400,7 @@ PROMPT;
         $response = $this->generateContent($prompt, [
             'maxOutputTokens' => 2048,
             'temperature' => 0.4,
-        ], 8);
+        ], 5);
 
         $items = $this->extractJson($response['text']);
 
@@ -432,6 +432,47 @@ PROMPT;
         Cache::put($cacheKey, $items, 60 * 60 * 24 * 7);
 
         return $items;
+    }
+
+    /**
+     * Resolve built-in fallback packing categories for the given language.
+     */
+    public function resolveFallbackCategories(string $language = 'ar'): array
+    {
+        return array_map(function (array $category) use ($language): array {
+            $category['name'] = $language === 'ar' ? $category['name_ar'] : $category['name'];
+            return $category;
+        }, config('smart_bag_ai.fallback_categories', []));
+    }
+
+    /**
+     * Resolve built-in fallback items (weights in grams) for a category name.
+     */
+    public function resolveFallbackItems(string $category, string $language = 'ar'): array
+    {
+        $lang = $language === 'en' ? 'en' : 'ar';
+        $normalized = mb_strtolower(trim($category));
+        $buckets = config('smart_bag_ai.fallback_items', []);
+
+        $keywordMap = [
+            'clothing' => ['cloth', 'wear', 'shirt', 'shoe', 'ملابس', 'أحذية', 'احذية', 'لبس', 'حذاء'],
+            'electronics' => ['electr', 'device', 'charg', 'tech', 'إلكترون', 'الكترون', 'أجهزة', 'اجهزة', 'شاحن', 'شواحن'],
+            'documents' => ['doc', 'paper', 'ticket', 'passport', 'مستند', 'وثائق', 'تذاكر', 'جواز'],
+            'medical' => ['med', 'health', 'first aid', 'pharma', 'دواء', 'أدوية', 'ادوية', 'إسعاف', 'اسعاف', 'طب'],
+            'personal_care' => ['care', 'toiletr', 'hygien', 'عناية', 'نظافة', 'شخصية', 'استحمام'],
+        ];
+
+        $matchedBucket = 'default';
+        foreach ($keywordMap as $bucket => $keywords) {
+            foreach ($keywords as $keyword) {
+                if (str_contains($normalized, $keyword)) {
+                    $matchedBucket = $bucket;
+                    break 2;
+                }
+            }
+        }
+
+        return $buckets[$matchedBucket][$lang] ?? $buckets['default'][$lang] ?? [];
     }
 
     /**
@@ -560,7 +601,7 @@ PROMPT;
         $response = $this->generateContent($prompt, [
             'maxOutputTokens' => 256,
             'temperature' => 0.2,
-        ]);
+        ], 5);
 
         $result = $this->extractJson($response['text']);
 

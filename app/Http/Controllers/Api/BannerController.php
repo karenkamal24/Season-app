@@ -39,7 +39,7 @@ class BannerController extends Controller
             Response::HTTP_OK,
             LangHelper::msg('banner_fetched'),
             BannerResource::collection($banners)
-        );
+        )->header('Cache-Control', 'public, max-age=300');
     }
 }
 

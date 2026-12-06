@@ -151,12 +151,15 @@ class SmartBagAiCategoriesTest extends TestCase
         $this->assertNull(Cache::get('smart_bag_ai_categories_ar'));
     }
 
-    public function test_suggest_items_failure_returns_ok_with_empty_items(): void
+    public function test_suggest_items_failure_returns_ok_with_fallback_items(): void
     {
         Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => 'quota exceeded'], 429)]);
 
-        $this->getJson('/api/smart-bags/ai/suggest-items?category=clothing&language=en')
-            ->assertOk()->assertJsonPath('data.items', [])->assertJsonPath('data.source', 'fallback');
+        $response = $this->getJson('/api/smart-bags/ai/suggest-items?category=clothing&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback');
+
+        $this->assertNotEmpty($response->json('data.items'));
         Http::assertSentCount(1);
     }
 

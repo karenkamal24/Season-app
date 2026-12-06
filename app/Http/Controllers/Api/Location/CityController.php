@@ -33,7 +33,7 @@ class CityController extends Controller
             Response::HTTP_OK,
             LangHelper::msg('cities_fetched'),
             CityResource::collection($cities)->additional(['lang' => $lang])
-        );
+        )->header('Cache-Control', 'public, max-age=300');
     }
 
     public function show(Request $request, $id)

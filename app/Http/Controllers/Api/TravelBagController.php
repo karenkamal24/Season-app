@@ -9,6 +9,7 @@ use App\Http\Requests\UpdateMaxWeightRequest;
 use App\Http\Requests\AddItemRequest;
 use App\Http\Requests\RemoveItemRequest;
 use App\Http\Requests\UpdateItemQuantityRequest;
+use App\Models\AiResponseBackup;
 use App\Services\TravelBagService;
 use App\Services\GeminiAIService;
 use App\Utils\ApiResponse;
@@ -518,24 +519,26 @@ class TravelBagController extends Controller
      */
     public function getAICategories(Request $request)
     {
+        $language = $request->query('language');
+
+        if (!$language) {
+            $headerLang = $request->header('Accept-Language', 'ar');
+            $language = strtolower(explode('-', trim($headerLang))[0]);
+        }
+
+        if (!in_array($language, ['ar', 'en'], true)) {
+            $language = 'ar';
+        }
+
+        $backupKey = 'packing_categories:' . $language;
+
         try {
-            // Get language from query parameter (if provided), otherwise from Accept-Language header
-            // Use same method as ItemCategoryController
-            $language = $request->query('language');
-
-            if (!$language) {
-                // Get from Accept-Language header (same as ItemCategoryController)
-                $headerLang = $request->header('Accept-Language', 'ar');
-                $language = strtolower(explode('-', trim($headerLang))[0]);
-            }
-
-            // Validate language, default to 'ar' if not supported
-            if (!in_array($language, ['ar', 'en'])) {
-                $language = 'ar';
-            }
-
-            // Get AI-generated categories
             $categories = $this->geminiService->generatePackingCategories($language);
+            if ($categories === []) {
+                throw new \UnexpectedValueException('Empty AI categories');
+            }
+
+            AiResponseBackup::rememberSuccess($backupKey, 'packing_categories', $language, $categories);
 
             return ApiResponse::send(
                 Response::HTTP_OK,
@@ -543,11 +546,26 @@ class TravelBagController extends Controller
                 [
                     'categories' => $categories,
                     'language' => $language,
+                    'source' => 'ai',
                 ]
             );
-        } catch (\Exception $e) {
-            return ApiResponse::error(
-                (LangHelper::msg('categories_retrieval_failed') ?? 'Failed to retrieve categories') . ': ' . $e->getMessage()
+        } catch (\Throwable $e) {
+            Log::warning('TravelBagController getAICategories failed, serving backup/fallback', [
+                'error' => $e->getMessage(),
+                'language' => $language,
+            ]);
+
+            $backup = AiResponseBackup::getBackup($backupKey);
+            $categories = $backup ?? $this->geminiService->resolveFallbackCategories($language);
+
+            return ApiResponse::send(
+                Response::HTTP_OK,
+                LangHelper::msg('ai_categories_generated') ?? 'AI categories retrieved from fallback',
+                [
+                    'categories' => $categories,
+                    'language' => $language,
+                    'source' => $backup !== null ? 'db_backup' : 'fallback',
+                ]
             );
         }
     }
@@ -559,58 +577,73 @@ class TravelBagController extends Controller
      */
     public function getAISuggestedItems(Request $request)
     {
-        try {
-            $categoryName = $request->query('category');
+        $categoryName = $request->query('category');
 
-            if (!$categoryName) {
-                return ApiResponse::send(
-                    Response::HTTP_BAD_REQUEST,
-                    LangHelper::msg('category_required') ?? 'Category parameter is required',
-                    []
-                );
-            }
-
-            // Get language from query parameter (if provided), otherwise from Accept-Language header
-            $language = $request->query('language');
-
-            if (!$language) {
-                // Get from Accept-Language header
-                $headerLang = $request->header('Accept-Language', 'ar');
-                $language = strtolower(explode('-', trim($headerLang))[0]);
-            }
-
-            // Validate language, default to 'ar' if not supported
-            if (!in_array($language, ['ar', 'en'])) {
-                $language = 'ar';
-            }
-
-            // Get AI suggestions for this category
-            $items = $this->geminiService->suggestItemsForCategory($categoryName, $language);
-
-            // Convert weight from grams to kilograms for consistency with the app
-            $items = array_map(function ($item) {
-                if (isset($item['weight']) && is_numeric($item['weight'])) {
-                    // Convert grams to kilograms (divide by 1000)
-                    $item['weight'] = round($item['weight'] / 1000, 3);
-                    $item['weight_grams'] = (int)$item['weight'] * 1000; // Keep original in grams for reference
-                }
-                return $item;
-            }, $items);
-
+        if (!$categoryName) {
             return ApiResponse::send(
-                Response::HTTP_OK,
-                LangHelper::msg('ai_items_suggested') ?? 'AI items suggested successfully',
-                [
-                    'category' => $categoryName,
-                    'items' => $items,
-                    'language' => $language,
-                ]
-            );
-        } catch (\Exception $e) {
-            return ApiResponse::error(
-                (LangHelper::msg('ai_items_suggestion_failed') ?? 'Failed to suggest AI items') . ': ' . $e->getMessage()
+                Response::HTTP_BAD_REQUEST,
+                LangHelper::msg('category_required') ?? 'Category parameter is required',
+                []
             );
         }
+
+        $language = $request->query('language');
+
+        if (!$language) {
+            $headerLang = $request->header('Accept-Language', 'ar');
+            $language = strtolower(explode('-', trim($headerLang))[0]);
+        }
+
+        if (!in_array($language, ['ar', 'en'], true)) {
+            $language = 'ar';
+        }
+
+        $backupKey = 'category_items:' . $language . ':' . md5(mb_strtolower(trim($categoryName)));
+
+        try {
+            $items = $this->geminiService->suggestItemsForCategory($categoryName, $language);
+            if ($items === []) {
+                throw new \UnexpectedValueException('Empty AI suggested items');
+            }
+
+            AiResponseBackup::rememberSuccess($backupKey, 'category_items', $language, $items);
+            $source = 'ai';
+        } catch (\Throwable $e) {
+            Log::warning('TravelBagController getAISuggestedItems failed, serving backup/fallback', [
+                'category' => $categoryName,
+                'language' => $language,
+                'error' => $e->getMessage(),
+            ]);
+
+            $backup = AiResponseBackup::getBackup($backupKey);
+            if ($backup !== null) {
+                $items = $backup;
+                $source = 'db_backup';
+            } else {
+                $items = $this->geminiService->resolveFallbackItems($categoryName, $language);
+                $source = 'fallback';
+            }
+        }
+
+        $items = array_map(function ($item) {
+            if (isset($item['weight']) && is_numeric($item['weight'])) {
+                $weightGrams = (int) round((float) $item['weight']);
+                $item['weight'] = round($weightGrams / 1000, 3);
+                $item['weight_grams'] = $weightGrams;
+            }
+            return $item;
+        }, $items);
+
+        return ApiResponse::send(
+            Response::HTTP_OK,
+            LangHelper::msg('ai_items_suggested') ?? 'AI items suggested successfully',
+            [
+                'category' => $categoryName,
+                'items' => $items,
+                'language' => $language,
+                'source' => $source,
+            ]
+        );
     }
 
     /**
@@ -710,9 +743,27 @@ class TravelBagController extends Controller
 
             $itemName = $request->input('custom_item_name');
             $language = app()->getLocale();
+            $backupKey = 'item_weight:' . $language . ':' . md5(mb_strtolower(trim($itemName)));
 
-            // Estimate weight using AI
-            $estimatedWeight = $this->geminiService->estimateItemWeight($itemName, $language);
+            try {
+                $estimatedWeight = $this->geminiService->estimateItemWeight($itemName, $language);
+                AiResponseBackup::rememberSuccess($backupKey, 'item_weight', $language, ['weight' => $estimatedWeight]);
+                $source = 'ai';
+            } catch (\Throwable $e) {
+                Log::warning('Failed to estimate item weight via AI, using fallback', [
+                    'item_name' => $itemName,
+                    'error' => $e->getMessage(),
+                ]);
+
+                $backup = AiResponseBackup::getBackup($backupKey);
+                if ($backup !== null && isset($backup['weight']) && is_numeric($backup['weight'])) {
+                    $estimatedWeight = (float) $backup['weight'];
+                    $source = 'db_backup';
+                } else {
+                    $estimatedWeight = (float) config('smart_bag_ai.default_item_weight_kg', 0.3);
+                    $source = 'fallback';
+                }
+            }
 
             return ApiResponse::send(
                 Response::HTTP_OK,
@@ -721,12 +772,13 @@ class TravelBagController extends Controller
                     'item_name' => $itemName,
                     'estimated_weight_kg' => $estimatedWeight,
                     'estimated_weight_grams' => round($estimatedWeight * 1000, 1),
+                    'source' => $source,
                 ]
             );
 
         } catch (\Illuminate\Validation\ValidationException $e) {
             return ApiResponse::badRequest($e->getMessage());
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::error('Failed to estimate item weight', [
                 'item_name' => $request->input('custom_item_name'),
                 'error' => $e->getMessage(),

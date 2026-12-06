@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AiResponseBackup;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Cache;
@@ -125,6 +126,7 @@ class GeminiService
         $countrySlug = Str::slug($country, '_') ?: 'default';
         $cacheKey = "gemini_events_{$countrySlug}_{$language}";
         $backupKey = "gemini_events_backup_{$countrySlug}_{$language}";
+        $dbBackupKey = "events:{$countrySlug}:{$language}";
 
         if ($forceRefresh) {
             Cache::forget($cacheKey);
@@ -161,6 +163,7 @@ class GeminiService
                     if (!empty($translatedData['events'])) {
                         Cache::put($cacheKey, $translatedData, 86400);
                         Cache::forever($backupKey, $translatedData);
+                        AiResponseBackup::rememberSuccess($dbBackupKey, 'events', $language, $translatedData);
                         return $translatedData;
                     }
                 } catch (\Throwable $e) {
@@ -176,6 +179,7 @@ class GeminiService
             if (!empty($eventsData['events'])) {
                 Cache::put($cacheKey, $eventsData, 86400); // 24 ساعة
                 Cache::forever($backupKey, $eventsData);
+                AiResponseBackup::rememberSuccess($dbBackupKey, 'events', $language, $eventsData);
             }
 
             return $eventsData;
@@ -187,6 +191,14 @@ class GeminiService
                     'error' => $e->getMessage(),
                 ]);
                 return $backup;
+            }
+
+            $dbBackup = AiResponseBackup::getBackup($dbBackupKey);
+            if ($dbBackup && !empty($dbBackup['events'])) {
+                Log::warning("Gemini failed, serving DB backup events for {$country} ({$language})", [
+                    'error' => $e->getMessage(),
+                ]);
+                return $dbBackup;
             }
 
             throw $e;

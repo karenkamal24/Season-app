@@ -29,6 +29,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api(append: [
             \App\Http\Middleware\UpdateUserLastActive::class,
             \App\Http\Middleware\SaveUserPreferredLanguage::class,
+            \App\Http\Middleware\CompressResponse::class,
         ]);
     })
 

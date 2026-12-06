@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateBagRequest;
 use App\Http\Requests\StoreBagItemRequest;
 use App\Http\Resources\BagResource;
 use App\Http\Resources\SmartBagItemResource;
+use App\Models\AiResponseBackup;
 use App\Models\Bag;
 use App\Models\BagItem;
 use App\Services\GeminiAIService;
@@ -40,7 +41,7 @@ class BagController extends Controller
         $user = Auth::user();
 
         $query = Bag::where('user_id', $user->id)
-            ->with(['items.itemCategory', 'latestAnalysis'])
+            ->with(['items.itemCategory'])
             ->withCount('items');
 
         // Filter by status
@@ -364,8 +365,10 @@ class BagController extends Controller
         try {
             $source = 'cache';
             $cacheKey = 'smart_bag_ai_categories_' . $language;
+            $backupKey = 'packing_categories:' . $language;
+
             if (!Cache::has($cacheKey) && Cache::has('smart_bag_ai_cooldown')) {
-                return $this->fallbackResponse($language);
+                return $this->categoriesBackupOrFallback($language, $backupKey);
             }
 
             $categories = Cache::remember($cacheKey, now()->addDay(), function () use ($language, &$source) {
@@ -378,6 +381,10 @@ class BagController extends Controller
                 count(array_filter($categories, fn ($category) => is_array($category) && isset($category['name']) && is_string($category['name']) && trim($category['name']) !== '')) !== count($categories)) {
                 Cache::forget($cacheKey);
                 throw new \UnexpectedValueException('Invalid cached categories');
+            }
+
+            if ($source === 'ai') {
+                AiResponseBackup::rememberSuccess($backupKey, 'packing_categories', $language, $categories);
             }
 
             return response()->json([
@@ -397,16 +404,30 @@ class BagController extends Controller
             }
             $this->reportAiFailure($e, $language);
 
-            return $this->fallbackResponse($language);
+            return $this->categoriesBackupOrFallback($language, 'packing_categories:' . $language);
         }
+    }
+
+    private function categoriesBackupOrFallback(string $language, string $backupKey): JsonResponse
+    {
+        $backup = AiResponseBackup::getBackup($backupKey);
+        if ($backup !== null) {
+            return response()->json([
+                'success' => true,
+                'data' => [
+                    'categories' => $backup,
+                    'language' => $language,
+                    'source' => 'db_backup',
+                ],
+            ]);
+        }
+
+        return $this->fallbackResponse($language);
     }
 
     private function fallbackResponse(string $language): JsonResponse
     {
-        $categories = array_map(function (array $category) use ($language): array {
-            $category['name'] = $language === 'ar' ? $category['name_ar'] : $category['name'];
-            return $category;
-        }, config('smart_bag_ai.fallback_categories'));
+        $categories = $this->geminiService->resolveFallbackCategories($language);
 
         return response()->json([
             'success' => true,
@@ -441,64 +462,102 @@ class BagController extends Controller
      */
     public function getAISuggestedItems(Request $request): JsonResponse
     {
+        $categoryName = $request->query('category');
+
+        if (!$categoryName) {
+            return response()->json([
+                'success' => false,
+                'message' => LangHelper::msg('category_required') ?? 'Category parameter is required',
+            ], 400);
+        }
+
+        // Get language from query parameter (if provided), otherwise from Accept-Language header
+        $language = $request->query('language');
+
+        if (!$language) {
+            $headerLang = $request->header('Accept-Language', 'ar');
+            $language = strtolower(explode('-', trim($headerLang))[0]);
+        }
+
+        if (!in_array($language, ['ar', 'en'], true)) {
+            $language = 'ar';
+        }
+
+        $cacheKey = 'category_items_' . md5($categoryName . $language);
+        $backupKey = 'category_items:' . $language . ':' . md5(mb_strtolower(trim($categoryName)));
+
         try {
-            $categoryName = $request->query('category');
-
-            if (!$categoryName) {
-                return response()->json([
-                    'success' => false,
-                    'message' => LangHelper::msg('category_required') ?? 'Category parameter is required',
-                ], 400);
+            if (!Cache::has($cacheKey) && Cache::has('smart_bag_ai_cooldown')) {
+                return $this->suggestedItemsBackupOrFallback($categoryName, $language, $backupKey);
             }
 
-            // Get language from query parameter (if provided), otherwise from Accept-Language header
-            $language = $request->query('language');
-
-            if (!$language) {
-                // Get from Accept-Language header
-                $headerLang = $request->header('Accept-Language', 'ar');
-                $language = strtolower(explode('-', trim($headerLang))[0]);
+            $rawItems = $this->geminiService->suggestItemsForCategory($categoryName, $language);
+            if ($rawItems === []) {
+                throw new \UnexpectedValueException('AI returned empty items list');
             }
 
-            // Validate language, default to 'ar' if not supported
-            if (!in_array($language, ['ar', 'en'])) {
-                $language = 'ar';
-            }
-
-            // Get AI suggestions for this category
-            $items = $this->geminiService->suggestItemsForCategory($categoryName, $language);
-
-            // Convert weight from grams to kilograms for consistency with the app
-            $items = array_map(function ($item) {
-                if (isset($item['weight']) && is_numeric($item['weight'])) {
-                    // Convert grams to kilograms (divide by 1000)
-                    $item['weight'] = round($item['weight'] / 1000, 3);
-                    $item['weight_grams'] = (int)($item['weight'] * 1000); // Keep original in grams for reference
-                }
-                return $item;
-            }, $items);
+            AiResponseBackup::rememberSuccess($backupKey, 'category_items', $language, $rawItems);
 
             return response()->json([
                 'success' => true,
                 'message' => LangHelper::msg('ai_items_suggested') ?? 'AI items suggested successfully',
                 'data' => [
                     'category' => $categoryName,
-                    'items' => $items,
+                    'items' => $this->convertSuggestedItemsToKg($rawItems),
                     'language' => $language,
+                    'source' => 'ai',
                 ],
             ]);
         } catch (Throwable $e) {
-            $this->reportAiFailure($e, $language ?? 'ar');
+            try {
+                Cache::put('smart_bag_ai_cooldown', true, 60);
+            } catch (Throwable) {
+                // Keep fallback working even if cache fails.
+            }
+            $this->reportAiFailure($e, $language);
+
+            return $this->suggestedItemsBackupOrFallback($categoryName, $language, $backupKey);
+        }
+    }
+
+    private function suggestedItemsBackupOrFallback(string $categoryName, string $language, string $backupKey): JsonResponse
+    {
+        $backup = AiResponseBackup::getBackup($backupKey);
+        if ($backup !== null) {
             return response()->json([
                 'success' => true,
                 'data' => [
-                    'category' => $categoryName ?? null,
-                    'items' => [],
-                    'language' => $language ?? 'ar',
-                    'source' => 'fallback',
+                    'category' => $categoryName,
+                    'items' => $this->convertSuggestedItemsToKg($backup),
+                    'language' => $language,
+                    'source' => 'db_backup',
                 ],
             ]);
         }
+
+        $fallbackItems = $this->geminiService->resolveFallbackItems($categoryName, $language);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'category' => $categoryName,
+                'items' => $this->convertSuggestedItemsToKg($fallbackItems),
+                'language' => $language,
+                'source' => 'fallback',
+            ],
+        ]);
+    }
+
+    private function convertSuggestedItemsToKg(array $items): array
+    {
+        return array_map(function ($item) {
+            if (isset($item['weight']) && is_numeric($item['weight'])) {
+                $weightGrams = (int) round((float) $item['weight']);
+                $item['weight'] = round($weightGrams / 1000, 3);
+                $item['weight_grams'] = $weightGrams;
+            }
+            return $item;
+        }, $items);
     }
 
     /**
