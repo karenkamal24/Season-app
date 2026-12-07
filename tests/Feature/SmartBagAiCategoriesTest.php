@@ -65,7 +65,7 @@ class SmartBagAiCategoriesTest extends TestCase
 
     public function test_exception_returns_fallback(): void
     {
-        $this->mock(GeminiAIService::class)
+        $this->partialMock(GeminiAIService::class)
             ->shouldReceive('generatePackingCategoriesFresh')
             ->once()
             ->andThrow(new \RuntimeException('AI unavailable'));

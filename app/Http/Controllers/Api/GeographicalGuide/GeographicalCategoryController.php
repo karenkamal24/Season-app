@@ -30,7 +30,7 @@ class GeographicalCategoryController extends Controller
                 Response::HTTP_OK,
                 LangHelper::msg('geographical_categories_fetched') ?? 'Geographical categories fetched successfully',
                 GeographicalCategoryResource::collection($categories)
-            )->header('Cache-Control', 'public, max-age=300');
+            )->withHeaders(['Cache-Control' => 'private, max-age=300', 'Vary' => 'Accept-Language']);
         } catch (\Exception $e) {
             return ApiResponse::send(
                 Response::HTTP_BAD_REQUEST,

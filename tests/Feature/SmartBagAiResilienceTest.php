@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Middleware\CompressResponse;
 use App\Http\Middleware\UpdateUserLastActive;
 use App\Models\AiResponseBackup;
+use App\Models\ItemCategory;
 use App\Models\User;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
@@ -99,5 +100,46 @@ class SmartBagAiResilienceTest extends TestCase
 
         $decoded = json_decode(gzdecode((string) $response->getContent()), true);
         $this->assertSame($largePayload, $decoded);
+    }
+
+    public function test_language_dependent_endpoint_sets_private_cache_and_appends_vary(): void
+    {
+        if (!Schema::hasTable('item_categories')) {
+            Schema::create('item_categories', function (Blueprint $table) {
+                $table->id();
+                $table->string('name_en');
+                $table->string('name_ar')->nullable();
+                $table->string('icon')->nullable();
+                $table->string('icon_color')->nullable();
+                $table->integer('sort_order')->default(0);
+                $table->boolean('is_active')->default(true);
+                $table->timestamps();
+            });
+        }
+
+        for ($i = 1; $i <= 12; $i++) {
+            ItemCategory::create([
+                'name_en' => "Travel Category {$i} " . str_repeat('item ', 10),
+                'name_ar' => "فئة السفر {$i}",
+                'icon' => 'bag',
+                'icon_color' => '#000000',
+                'sort_order' => $i,
+                'is_active' => true,
+            ]);
+        }
+
+        $response = $this->withHeaders([
+            'Accept-Language' => 'en',
+            'Accept-Encoding' => 'gzip',
+        ])->getJson('/api/item-categories');
+
+        $response->assertOk();
+        $this->assertSame('gzip', $response->headers->get('Content-Encoding'));
+        $this->assertStringContainsString('private', (string) $response->headers->get('Cache-Control'));
+        $this->assertStringNotContainsString('public', (string) $response->headers->get('Cache-Control'));
+
+        $vary = (string) $response->headers->get('Vary');
+        $this->assertStringContainsString('Accept-Language', $vary);
+        $this->assertStringContainsString('Accept-Encoding', $vary);
     }
 }
