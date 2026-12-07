@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\AnalyzeBagRequest;
 use App\Http\Resources\BagAnalysisResource;
 use App\Models\Bag;
+use App\Models\BagAnalysis;
 use App\Services\BagAnalysisService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
@@ -45,12 +46,12 @@ class BagAnalysisController extends Controller
                 ], 422);
             }
 
-            // Check if there's a recent analysis (within 2 hours)
-            if ($bag->latestAnalysis) {
+            // Check if there's a recent analysis (within 2 hours) that still matches the bag
+            if (!$request->boolean('force_reanalysis') && $bag->latestAnalysis) {
                 $analysisAge = now()->diffInHours($bag->latestAnalysis->created_at);
-                
-                if ($analysisAge < 2) {
-                    // Return cached analysis if it's less than 2 hours old
+
+                if ($analysisAge < 2 && !$this->isAnalysisStale($bag, $bag->latestAnalysis)) {
+                    // Return cached analysis if it's less than 2 hours old and bag hasn't changed
                     return response()->json([
                         'success' => true,
                         'message' => 'Returning recent analysis (less than 2 hours old)',
@@ -79,7 +80,7 @@ class BagAnalysisController extends Controller
         } catch (ConnectionException $e) {
             // Try to return last analysis if available
             $bag = Bag::where('user_id', Auth::id())
-                ->with('latestAnalysis')
+                ->with(['items', 'latestAnalysis'])
                 ->find($bagId);
 
             // Try to get latest analysis from relationship
@@ -90,6 +91,7 @@ class BagAnalysisController extends Controller
                     'message_ar' => 'انتهت مهلة طلب التحليل. تم إرجاع آخر تحليل متاح.',
                     'data' => new BagAnalysisResource($bag->latestAnalysis),
                     'is_fresh_analysis' => false,
+                    'is_stale' => $this->isAnalysisStale($bag, $bag->latestAnalysis),
                     'warning' => 'Connection timeout - showing cached analysis',
                     'warning_ar' => 'انتهت مهلة الاتصال - يتم عرض آخر تحليل محفوظ',
                 ], 200);
@@ -108,6 +110,7 @@ class BagAnalysisController extends Controller
                         'message_ar' => 'انتهت مهلة طلب التحليل. تم إرجاع آخر تحليل متاح.',
                         'data' => new BagAnalysisResource($lastAnalysis),
                         'is_fresh_analysis' => false,
+                        'is_stale' => $this->isAnalysisStale($bag, $lastAnalysis),
                         'warning' => 'Connection timeout - showing cached analysis',
                         'warning_ar' => 'انتهت مهلة الاتصال - يتم عرض آخر تحليل محفوظ',
                     ], 200);
@@ -123,7 +126,7 @@ class BagAnalysisController extends Controller
         } catch (\Exception $e) {
             // Try to return last analysis if available
             $bag = Bag::where('user_id', Auth::id())
-                ->with('latestAnalysis')
+                ->with(['items', 'latestAnalysis'])
                 ->find($bagId);
 
             // Check if error is related to quota/API key
@@ -146,6 +149,7 @@ class BagAnalysisController extends Controller
                     'message_ar' => 'خدمة التحليل غير متاحة حالياً. تم إرجاع آخر تحليل متاح.',
                     'data' => new BagAnalysisResource($bag->latestAnalysis),
                     'is_fresh_analysis' => false,
+                    'is_stale' => $this->isAnalysisStale($bag, $bag->latestAnalysis),
                     'warning' => $warningMessage,
                     'warning_ar' => $warningMessageAr,
                 ], 200);
@@ -167,6 +171,24 @@ class BagAnalysisController extends Controller
 
             return response()->json($errorResponse, 500);
         }
+    }
+
+    /**
+     * Check whether an analysis is stale relative to the current bag state.
+     *
+     * @param Bag $bag
+     * @param BagAnalysis $analysis
+     * @return bool
+     */
+    protected function isAnalysisStale(Bag $bag, BagAnalysis $analysis): bool
+    {
+        $storedFingerprint = $analysis->metadata['bag_fingerprint'] ?? null;
+
+        if (!is_string($storedFingerprint) || $storedFingerprint === '') {
+            return true;
+        }
+
+        return !hash_equals($storedFingerprint, $this->analysisService->computeBagFingerprint($bag));
     }
 
     /**
