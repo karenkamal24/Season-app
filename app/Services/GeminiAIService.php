@@ -356,7 +356,7 @@ PROMPT;
         return $categories;
     }
 
-    public function generatePackingCategoriesFresh(string $language = 'ar', ?int $timeoutSeconds = 4): array
+    public function generatePackingCategoriesFresh(string $language = 'ar', ?int $timeoutSeconds = 15): array
     {
         $response = $this->generateContent($this->buildCategoriesPrompt($language), [
             'maxOutputTokens' => 1024,
@@ -400,7 +400,7 @@ PROMPT;
         $response = $this->generateContent($prompt, [
             'maxOutputTokens' => 2048,
             'temperature' => 0.4,
-        ], 5);
+        ], 15);
 
         $items = $this->extractJson($response['text']);
 
@@ -601,7 +601,7 @@ PROMPT;
         $response = $this->generateContent($prompt, [
             'maxOutputTokens' => 256,
             'temperature' => 0.2,
-        ], 5);
+        ], 10);
 
         $result = $this->extractJson($response['text']);
 

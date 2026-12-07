@@ -34,11 +34,57 @@ class SmartBagAiResilienceTest extends TestCase
         $response = $this->getJson('/api/smart-bags/ai/suggest-items?category=Electronics&language=en');
 
         $response->assertOk()->assertJsonPath('data.source', 'fallback');
+        $this->assertFalse(Cache::has('smart_bag_ai_cooldown'));
         $items = $response->json('data.items');
         $this->assertIsArray($items);
         $this->assertNotEmpty($items);
         $this->assertArrayHasKey('name', $items[0]);
         $this->assertArrayHasKey('weight', $items[0]);
+    }
+
+    public function test_suggest_items_timeout_does_not_set_cooldown_and_retries_ai(): void
+    {
+        $attempts = 0;
+        Http::fake(function () use (&$attempts) {
+            $attempts++;
+            if ($attempts === 1) {
+                throw new ConnectionException('Connection timed out');
+            }
+
+            return Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '[{"name":"Power Bank","weight":250}]']]]]],
+            ]);
+        });
+
+        $this->getJson('/api/smart-bags/ai/suggest-items?category=Electronics&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback');
+
+        $this->assertFalse(Cache::has('smart_bag_ai_cooldown'));
+
+        $this->getJson('/api/smart-bags/ai/suggest-items?category=Electronics&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'ai')
+            ->assertJsonPath('data.items.0.name', 'Power Bank');
+
+        $this->assertSame(2, $attempts);
+    }
+
+    public function test_suggest_items_rate_limit_sets_cooldown_and_skips_next_ai_request(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response(['error' => 'RESOURCE_EXHAUSTED'], 429)]);
+
+        $this->getJson('/api/smart-bags/ai/suggest-items?category=Electronics&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback');
+
+        $this->assertTrue(Cache::has('smart_bag_ai_cooldown'));
+
+        $this->getJson('/api/smart-bags/ai/suggest-items?category=Electronics&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback');
+
+        Http::assertSentCount(1);
     }
 
     public function test_suggest_items_persists_db_backup_and_serves_it_after_cache_clear(): void
