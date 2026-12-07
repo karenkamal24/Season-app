@@ -40,7 +40,7 @@ class ItemCategoryController extends Controller
             'message' => 'Item categories retrieved successfully',
             'message_ar' => 'تم جلب فئات الأغراض بنجاح',
             'data' => $categories,
-        ])->header('Cache-Control', 'public, max-age=300');
+        ])->withHeaders(['Cache-Control' => 'private, max-age=300', 'Vary' => 'Accept-Language']);
     }
 
     /**

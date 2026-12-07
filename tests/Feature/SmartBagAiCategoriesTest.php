@@ -61,11 +61,12 @@ class SmartBagAiCategoriesTest extends TestCase
         ]);
         Log::shouldHaveReceived('error')->withArgs(fn ($message) => str_starts_with($message, 'AI Service Failed:'));
         Queue::assertPushed(SendAiFailureAlert::class);
+        $this->assertFalse(Cache::has('smart_bag_ai_cooldown'));
     }
 
     public function test_exception_returns_fallback(): void
     {
-        $this->mock(GeminiAIService::class)
+        $this->partialMock(GeminiAIService::class)
             ->shouldReceive('generatePackingCategoriesFresh')
             ->once()
             ->andThrow(new \RuntimeException('AI unavailable'));
@@ -98,6 +99,34 @@ class SmartBagAiCategoriesTest extends TestCase
 
         Http::assertSentCount(1);
         $this->assertTrue(Cache::has('smart_bag_ai_cooldown'));
+    }
+
+    public function test_timeout_does_not_set_cooldown_and_next_request_calls_ai_again(): void
+    {
+        $attempts = 0;
+        Http::fake(function () use (&$attempts) {
+            $attempts++;
+            if ($attempts === 1) {
+                throw new ConnectionException('Connection timed out');
+            }
+
+            return Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => '[{"name":"Clothes"}]']]]]],
+            ]);
+        });
+
+        $this->getJson('/api/smart-bags/ai/categories?language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'fallback');
+
+        $this->assertFalse(Cache::has('smart_bag_ai_cooldown'));
+
+        $this->getJson('/api/smart-bags/ai/categories?language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'ai')
+            ->assertJsonPath('data.categories.0.name', 'Clothes');
+
+        $this->assertSame(2, $attempts);
     }
 
     public function test_alert_is_throttled_across_failures(): void
@@ -149,6 +178,25 @@ class SmartBagAiCategoriesTest extends TestCase
 
         $this->getJson('/api/smart-bags/ai/categories?language=ar')->assertOk()->assertJsonPath('data.source', 'fallback');
         $this->assertNull(Cache::get('smart_bag_ai_categories_ar'));
+    }
+
+    public function test_suggest_items_success_and_cache_hit_report_source(): void
+    {
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [['content' => ['parts' => [['text' => '[{"name":"T-Shirt","weight":150}]']]]]],
+        ])]);
+
+        $this->getJson('/api/smart-bags/ai/suggest-items?category=clothing&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'ai')
+            ->assertJsonPath('data.items.0.name', 'T-Shirt');
+
+        $this->getJson('/api/smart-bags/ai/suggest-items?category=clothing&language=en')
+            ->assertOk()
+            ->assertJsonPath('data.source', 'cache')
+            ->assertJsonPath('data.items.0.name', 'T-Shirt');
+
+        Http::assertSentCount(1);
     }
 
     public function test_suggest_items_failure_returns_ok_with_fallback_items(): void

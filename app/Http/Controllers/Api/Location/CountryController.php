@@ -26,7 +26,7 @@ class CountryController extends Controller
             Response::HTTP_OK,
             LangHelper::msg('countries_fetched'),
             CountryResource::collection($countries)->additional(['lang' => $lang])
-        )->header('Cache-Control', 'public, max-age=300');
+        )->withHeaders(['Cache-Control' => 'private, max-age=300', 'Vary' => 'Accept-Language']);
     }
 
     public function show(Request $request, $id)

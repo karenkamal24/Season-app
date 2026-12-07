@@ -241,7 +241,7 @@ class GeminiAIService
     {
         $prompt = $this->buildAnalysisPrompt($bagData);
 
-        $maxAttempts = 1;
+        $maxAttempts = 2;
         $attempt = 0;
 
         do {
@@ -251,7 +251,7 @@ class GeminiAIService
                 $response = $this->generateContent($prompt, [
                     'maxOutputTokens' => 8192,
                     'temperature' => 0.5,
-                ], 15);
+                ], 60);
 
                 // لو الرد اتقطع
                 if ($response['finish_reason'] === 'MAX_TOKENS') {
@@ -282,7 +282,7 @@ class GeminiAIService
                 ]);
 
                 if ($attempt >= $maxAttempts) {
-                    throw $e; // ❌ يقع بعد 3 مرات
+                    throw $e; // ❌ يقع بعد محاولتين
                 }
 
                 sleep(1);
@@ -356,7 +356,7 @@ PROMPT;
         return $categories;
     }
 
-    public function generatePackingCategoriesFresh(string $language = 'ar', ?int $timeoutSeconds = 4): array
+    public function generatePackingCategoriesFresh(string $language = 'ar', ?int $timeoutSeconds = 15): array
     {
         $response = $this->generateContent($this->buildCategoriesPrompt($language), [
             'maxOutputTokens' => 1024,
@@ -400,7 +400,7 @@ PROMPT;
         $response = $this->generateContent($prompt, [
             'maxOutputTokens' => 2048,
             'temperature' => 0.4,
-        ], 5);
+        ], 15);
 
         $items = $this->extractJson($response['text']);
 
@@ -601,7 +601,7 @@ PROMPT;
         $response = $this->generateContent($prompt, [
             'maxOutputTokens' => 256,
             'temperature' => 0.2,
-        ], 5);
+        ], 10);
 
         $result = $this->extractJson($response['text']);
 

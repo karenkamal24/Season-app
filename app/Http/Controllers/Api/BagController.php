@@ -13,6 +13,7 @@ use App\Models\Bag;
 use App\Models\BagItem;
 use App\Services\GeminiAIService;
 use App\Jobs\SendAiFailureAlert;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
@@ -397,10 +398,12 @@ class BagController extends Controller
                 ],
             ]);
         } catch (Throwable $e) {
-            try {
-                Cache::put('smart_bag_ai_cooldown', true, 60);
-            } catch (Throwable) {
-                // Keep the fallback available if cache storage is unavailable.
+            if ($this->isRateLimitFailure($e)) {
+                try {
+                    Cache::put('smart_bag_ai_cooldown', true, 60);
+                } catch (Throwable) {
+                    // Keep the fallback available if cache storage is unavailable.
+                }
             }
             $this->reportAiFailure($e, $language);
 
@@ -437,6 +440,19 @@ class BagController extends Controller
                 'source' => 'fallback',
             ],
         ]);
+    }
+
+    private function isRateLimitFailure(Throwable $e): bool
+    {
+        if ($e instanceof RequestException && $e->response?->status() === 429) {
+            return true;
+        }
+
+        if ((int) $e->getCode() === 429) {
+            return true;
+        }
+
+        return preg_match('/\b429\b|resource_exhausted|quota|rate[\s_-]*limit/i', $e->getMessage()) === 1;
     }
 
     private function reportAiFailure(Throwable $e, string $language): void
@@ -487,7 +503,8 @@ class BagController extends Controller
         $backupKey = 'category_items:' . $language . ':' . md5(mb_strtolower(trim($categoryName)));
 
         try {
-            if (!Cache::has($cacheKey) && Cache::has('smart_bag_ai_cooldown')) {
+            $wasCached = Cache::has($cacheKey);
+            if (!$wasCached && Cache::has('smart_bag_ai_cooldown')) {
                 return $this->suggestedItemsBackupOrFallback($categoryName, $language, $backupKey);
             }
 
@@ -496,7 +513,9 @@ class BagController extends Controller
                 throw new \UnexpectedValueException('AI returned empty items list');
             }
 
-            AiResponseBackup::rememberSuccess($backupKey, 'category_items', $language, $rawItems);
+            if (!$wasCached) {
+                AiResponseBackup::rememberSuccess($backupKey, 'category_items', $language, $rawItems);
+            }
 
             return response()->json([
                 'success' => true,
@@ -505,14 +524,16 @@ class BagController extends Controller
                     'category' => $categoryName,
                     'items' => $this->convertSuggestedItemsToKg($rawItems),
                     'language' => $language,
-                    'source' => 'ai',
+                    'source' => $wasCached ? 'cache' : 'ai',
                 ],
             ]);
         } catch (Throwable $e) {
-            try {
-                Cache::put('smart_bag_ai_cooldown', true, 60);
-            } catch (Throwable) {
-                // Keep fallback working even if cache fails.
+            if ($this->isRateLimitFailure($e)) {
+                try {
+                    Cache::put('smart_bag_ai_cooldown', true, 60);
+                } catch (Throwable) {
+                    // Keep fallback working even if cache fails.
+                }
             }
             $this->reportAiFailure($e, $language);
 
