@@ -40,6 +40,7 @@ class UpdateProfileRequest extends FormRequest
             'birth_date' => 'nullable|date',
             'gender' => 'nullable|in:male,female',
             'photo_url' => 'nullable|image|max:2048',
+            'fcm_token' => 'nullable|string',
         ];
     }
 

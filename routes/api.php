@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\DigitalDirectory\CategoryAppController;
 use App\Http\Controllers\Api\GeographicalGuide\GeographicalGuideController;
 use App\Http\Controllers\Api\GeographicalGuide\GeographicalCategoryController;
 use App\Http\Controllers\Api\GeographicalGuide\GeographicalSubCategoryController;
+use App\Http\Middleware\SaveUserPreferredLanguage;
 
 // Route::get('/user', function (Request $request) {
 //     return $request->user();
@@ -56,6 +57,10 @@ Route::prefix('auth')
         Route::post('resend-reset-otp', [ForgotPasswordController::class, 'resendOtp']);
     });
 // Profile
+Route::match(['PUT', 'POST'], 'auth/profile', [ProfileController::class, 'updateFcmToken'])
+    ->middleware('auth:sanctum')
+    ->withoutMiddleware(SaveUserPreferredLanguage::class);
+
 Route::middleware('auth:sanctum')
     ->prefix('profile')
     ->group(function () {

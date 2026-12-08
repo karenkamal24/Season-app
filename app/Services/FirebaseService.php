@@ -264,6 +264,10 @@ class FirebaseService
      */
     protected function sendMessage($payload)
     {
+        if (($payload['message']['data'] ?? null) === []) {
+            unset($payload['message']['data']);
+        }
+
         try {
             $accessToken = $this->getAccessToken();
             $url = "https://fcm.googleapis.com/v1/projects/{$this->projectId}/messages:send";
