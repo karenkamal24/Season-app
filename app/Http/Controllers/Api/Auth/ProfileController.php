@@ -8,6 +8,7 @@ use App\Http\Resources\Auth\ProfileResource;
 use App\Utils\ApiResponse;
 use Illuminate\Support\Facades\Auth;
 use App\Http\Requests\Auth\UpdateProfileRequest;
+use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 use App\Helpers\LangHelper;
 
@@ -34,6 +35,25 @@ class ProfileController extends Controller
     public function update(UpdateProfileRequest $request)
     {
         $user = $this->profileService->updateProfile($request);
+
+        return ApiResponse::send(
+            Response::HTTP_OK,
+            LangHelper::msg('profile_updated'),
+            new ProfileResource($user)
+        );
+    }
+
+    public function updateFcmToken(Request $request)
+    {
+        // Laravel handles form method overrides before routing, but JSON requires an explicit check.
+        abort_unless($request->isMethod('PUT') || $request->json('_method') === 'PUT', 405, '', ['Allow' => 'PUT']);
+
+        $data = $request->validate(['fcm_token' => 'nullable|string']);
+        $user = $request->user();
+
+        if (array_key_exists('fcm_token', $data)) {
+            $user->update($data);
+        }
 
         return ApiResponse::send(
             Response::HTTP_OK,
