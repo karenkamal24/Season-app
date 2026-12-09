@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreBagRequest;
 use App\Http\Requests\UpdateBagRequest;
 use App\Http\Requests\StoreBagItemRequest;
+use App\Http\Requests\UpdateBagItemRequest;
+use App\Support\ItemNameNormalizer;
 use App\Http\Resources\BagResource;
 use App\Http\Resources\SmartBagItemResource;
 use App\Models\AiResponseBackup;
@@ -233,13 +235,27 @@ class BagController extends Controller
 
             $bag = Bag::where('user_id', $user->id)->findOrFail($bagId);
 
-            $item = $bag->items()->create($request->validated());
+            $validated = $request->validated();
+            $quantity = (int) ($validated['quantity'] ?? 1);
+            $normalizedName = ItemNameNormalizer::normalize($validated['name']);
+            $item = $bag->items()->get()->first(fn (BagItem $candidate) =>
+                ItemNameNormalizer::normalize($candidate->name) === $normalizedName
+            );
+            $merged = $item !== null;
+
+            if ($merged) {
+                $item->quantity = (int) $item->quantity + $quantity;
+                $item->save();
+            } else {
+                $item = $bag->items()->create($validated);
+            }
             $item->load('itemCategory');
+            $bag->recalculateWeight();
 
             return response()->json([
                 'success' => true,
                 'message' => LangHelper::msg('item_added'),
-                'data' => new SmartBagItemResource($item),
+                'data' => array_merge((new SmartBagItemResource($item))->resolve(), ['merged' => $merged]),
             ], 201);
 
         } catch (\Exception $e) {
@@ -254,12 +270,12 @@ class BagController extends Controller
     /**
      * Update bag item
      *
-     * @param StoreBagItemRequest $request
+     * @param UpdateBagItemRequest $request
      * @param string $bagId
      * @param string $itemId
      * @return JsonResponse
      */
-    public function updateItem(StoreBagItemRequest $request, string $bagId, string $itemId): JsonResponse
+    public function updateItem(UpdateBagItemRequest $request, string $bagId, string $itemId): JsonResponse
     {
         try {
             $user = Auth::user();
@@ -269,6 +285,7 @@ class BagController extends Controller
 
             $item->update($request->validated());
             $item->load('itemCategory');
+            $bag->recalculateWeight();
 
             return response()->json([
                 'success' => true,
@@ -603,6 +620,7 @@ class BagController extends Controller
                 'weight' => ['required', 'numeric', 'min:0', 'max:999.99'],
                 'essential' => ['nullable', 'boolean'],
                 'quantity' => ['nullable', 'integer', 'min:1'],
+                'item_category_id' => ['sometimes', 'integer', 'exists:item_categories,id'],
             ]);
 
             // Check if adding this item will exceed max weight
@@ -618,15 +636,28 @@ class BagController extends Controller
                 ], 400);
             }
 
-            // Create bag item (no category needed - all from AI)
+            // AI suggestions may optionally provide a category.
             $itemData = [
                 'name' => $validated['item_name'],
                 'weight' => $validated['weight'],
                 'essential' => $validated['essential'] ?? false,
                 'quantity' => $validated['quantity'] ?? 1,
             ];
+            if (array_key_exists('item_category_id', $validated)) {
+                $itemData['item_category_id'] = $validated['item_category_id'];
+            }
 
-            $item = $bag->items()->create($itemData);
+            $normalizedName = ItemNameNormalizer::normalize($validated['item_name']);
+            $item = $bag->items()->get()->first(fn (BagItem $candidate) =>
+                ItemNameNormalizer::normalize($candidate->name) === $normalizedName
+            );
+            $merged = $item !== null;
+            if ($merged) {
+                $item->quantity = (int) $item->quantity + $quantity;
+                $item->save();
+            } else {
+                $item = $bag->items()->create($itemData);
+            }
             $item->load('itemCategory');
 
             // Recalculate bag weight
@@ -638,6 +669,7 @@ class BagController extends Controller
                 'message' => LangHelper::msg('ai_item_added') ?? 'AI item added successfully',
                 'data' => [
                     'item' => new SmartBagItemResource($item),
+                    'merged' => $merged,
                     'bag' => [
                         'current_weight' => round((float) $bag->total_weight, 2),
                         'max_weight' => round((float) $bag->max_weight, 2),
