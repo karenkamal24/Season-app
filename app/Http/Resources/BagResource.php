@@ -30,6 +30,7 @@ class BagResource extends JsonResource
             'is_overweight' => $this->is_overweight,
             'days_until_departure' => $this->days_until_departure,
             'status' => $lang === 'ar' ? $this->getStatusInArabic($this->status) : $this->getStatusInEnglish($this->status),
+            'status_code' => $this->status,
             // 'preferences' => $this->preferences,
             'is_analyzed' => $this->is_analyzed,
             'last_analyzed_at' => $this->last_analyzed_at?->toIso8601String(),
