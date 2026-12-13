@@ -530,6 +530,73 @@ class GroupTrackingAndStatusTest extends TestCase
             ->assertJsonPath('data.invite_url', 'https://seasonksa.com/join/' . $group->invite_code);
     }
 
+    public function test_stationary_owner_location_update_refreshes_updated_at_and_prevents_stale_center(): void
+    {
+        $this->freezeTime();
+        $this->fakeFirebaseHttp();
+
+        $owner = User::factory()->create(['fcm_token' => 'owner-fcm-token', 'preferred_language' => 'en']);
+        $member = User::factory()->create(['name' => 'Member A', 'fcm_token' => 'member-fcm-token', 'preferred_language' => 'en']);
+
+        $group = $this->createGroupWithMembers($owner, [$member], ['safety_radius' => 100]);
+
+        $ownerToken = $owner->createToken('mobile')->plainTextToken;
+        $memberToken = $member->createToken('mobile')->plainTextToken;
+
+        // Owner posts initial coordinates at t0
+        $this->withToken($ownerToken)
+            ->postJson("/api/groups/{$group->id}/location", [
+                'latitude' => 24.7136,
+                'longitude' => 46.6753,
+            ])->assertOk();
+
+        $initialUpdatedAt = GroupLocation::where('group_id', $group->id)
+            ->where('user_id', $owner->id)
+            ->firstOrFail()
+            ->updated_at
+            ->copy();
+
+        // Advance past the 10-minute staleness threshold and re-post identical coordinates
+        $this->travel(11)->minutes();
+
+        $this->withToken($ownerToken)
+            ->postJson("/api/groups/{$group->id}/location", [
+                'latitude' => 24.7136,
+                'longitude' => 46.6753,
+            ])->assertOk();
+
+        $refreshedOwnerLocation = GroupLocation::where('group_id', $group->id)
+            ->where('user_id', $owner->id)
+            ->firstOrFail();
+
+        $this->assertTrue($refreshedOwnerLocation->updated_at->greaterThan($initialUpdatedAt));
+
+        // Member posts from >100m away (~1.6 km) -> centre must not be stale, member marked out of range with distance set
+        $this->withToken($memberToken)
+            ->postJson("/api/groups/{$group->id}/location", [
+                'latitude' => 24.7280,
+                'longitude' => 46.6753,
+            ])->assertOk();
+
+        $memberLocation = GroupLocation::where('group_id', $group->id)
+            ->where('user_id', $member->id)
+            ->firstOrFail();
+
+        $memberRecord = GroupMember::where('group_id', $group->id)
+            ->where('user_id', $member->id)
+            ->firstOrFail();
+
+        $this->assertFalse($memberRecord->is_within_radius);
+        $this->assertFalse($memberLocation->is_within_radius);
+        $this->assertNotNull($memberLocation->distance_from_center);
+        $this->assertGreaterThan(100, $memberLocation->distance_from_center);
+
+        $this->withToken($ownerToken)
+            ->getJson("/api/groups/{$group->id}")
+            ->assertOk()
+            ->assertJsonPath('data.center_stale', false);
+    }
+
     public function test_status_endpoint_allows_owner_and_forbids_non_owner(): void
     {
         $owner = User::factory()->create();

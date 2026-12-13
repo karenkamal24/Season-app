@@ -380,6 +380,10 @@ class GroupService
             ]
         );
 
+        if (!$location->wasChanged() && !$location->wasRecentlyCreated) {
+            $location->touch();
+        }
+
         // Update member status
         $updateData = [
             'last_location_update' => $now,
