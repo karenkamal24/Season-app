@@ -251,7 +251,7 @@ class BagAnalysisService
             return null;
         }
 
-        $hoursRemaining = now()->diffInHours($bag->departure_date, false);
+        $hoursRemaining = (int) now()->diffInHours($bag->departure_date, false);
         $highestSeverity = $this->determineHighestSeverity($issues);
 
         return [

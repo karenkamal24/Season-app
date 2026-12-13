@@ -11,9 +11,11 @@ class FirebaseService
 {
     protected $projectId;
     protected $credentialsPath;
+    protected ?NotificationRecorder $notificationRecorder = null;
 
-    public function __construct()
+    public function __construct(?NotificationRecorder $notificationRecorder = null)
     {
+        $this->notificationRecorder = $notificationRecorder;
         // Use config() instead of env() directly (Laravel best practice)
         // config/services.php has default values
         $this->projectId = config('services.firebase.project_id', 'season-9ede3');
@@ -120,10 +122,48 @@ class FirebaseService
     }
 
     /**
+     * Resolve the notification recorder lazily (safe for partial mocks that skip __construct).
+     */
+    protected function getNotificationRecorder(): NotificationRecorder
+    {
+        return $this->notificationRecorder ??= app(NotificationRecorder::class);
+    }
+
+    /**
      * Send notification to specific device token
      */
-    public function sendToDevice($fcmToken, $title, $body, $data = [])
-    {
+    public function sendToDevice(
+        $fcmToken,
+        $title,
+        $body,
+        $data = [],
+        ?int $userId = null,
+        bool $record = true,
+        ?string $incidentKey = null
+    ) {
+        $data = is_array($data) ? $data : [];
+        $resolvedIncidentKey = $incidentKey
+            ?? (isset($data['incident_key']) && $data['incident_key'] !== '' ? (string) $data['incident_key'] : null);
+
+        if ($resolvedIncidentKey !== null) {
+            $data['incident_key'] = $resolvedIncidentKey;
+        }
+
+        if ($record) {
+            $notification = $this->getNotificationRecorder()->recordForToken(
+                (string) $fcmToken,
+                (string) $title,
+                (string) $body,
+                $data,
+                $userId,
+                $resolvedIncidentKey
+            );
+
+            if ($notification) {
+                $data['notification_id'] = (string) $notification->id;
+            }
+        }
+
         $message = [
             'message' => [
                 'token' => $fcmToken,
@@ -185,6 +225,14 @@ class FirebaseService
      */
     public function sendToAllUsers($title, $body, $data = [])
     {
+        $data = is_array($data) ? $data : [];
+
+        $this->getNotificationRecorder()->recordForAllUsers(
+            (string) $title,
+            (string) $body,
+            $data
+        );
+
         return $this->sendToTopic('all_users', $title, $body, $data);
     }
 
@@ -220,8 +268,38 @@ class FirebaseService
      * Uses data-only messages (NO notification object) for full client control
      * This ensures guaranteed alarm sound playback
      */
-    public function sendSafetyRadiusAlarm($fcmToken, $title, $body, $data = [])
-    {
+    public function sendSafetyRadiusAlarm(
+        $fcmToken,
+        $title,
+        $body,
+        $data = [],
+        ?int $userId = null,
+        bool $record = true,
+        ?string $incidentKey = null
+    ) {
+        $data = is_array($data) ? $data : [];
+        $resolvedIncidentKey = $incidentKey
+            ?? (isset($data['incident_key']) && $data['incident_key'] !== '' ? (string) $data['incident_key'] : null);
+
+        if ($resolvedIncidentKey !== null) {
+            $data['incident_key'] = $resolvedIncidentKey;
+        }
+
+        if ($record) {
+            $notification = $this->getNotificationRecorder()->recordForToken(
+                (string) $fcmToken,
+                (string) $title,
+                (string) $body,
+                $data,
+                $userId,
+                $resolvedIncidentKey
+            );
+
+            if ($notification) {
+                $data['notification_id'] = (string) $notification->id;
+            }
+        }
+
         // Add title and body to data payload (client extracts these for display)
         $dataWithTitleBody = array_merge($data, [
             'title' => $title,

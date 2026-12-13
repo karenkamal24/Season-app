@@ -19,6 +19,8 @@ class GroupMember extends Model
         'joined_at',
         'last_location_update',
         'last_notification_sent_at',
+        'out_of_range_since',
+        'alert_acknowledged_at',
     ];
 
     protected $casts = [
@@ -27,6 +29,8 @@ class GroupMember extends Model
         'joined_at' => 'datetime',
         'last_location_update' => 'datetime',
         'last_notification_sent_at' => 'datetime',
+        'out_of_range_since' => 'datetime',
+        'alert_acknowledged_at' => 'datetime',
     ];
 
     /**

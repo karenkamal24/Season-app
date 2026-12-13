@@ -84,7 +84,11 @@ class Bag extends Model
 
     public function getDaysUntilDepartureAttribute(): int
     {
-        return now()->diffInDays($this->departure_date, false);
+        if (!$this->departure_date) {
+            return 0;
+        }
+
+        return (int) now()->startOfDay()->diffInDays($this->departure_date->copy()->startOfDay(), false);
     }
 
     // Methods

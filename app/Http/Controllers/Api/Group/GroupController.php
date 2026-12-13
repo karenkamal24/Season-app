@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Api\Group;
 
+use App\Exceptions\GroupInactiveException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CreateGroupRequest;
 use App\Http\Requests\UpdateGroupRequest;
+use App\Http\Requests\UpdateGroupStatusRequest;
 use App\Http\Requests\JoinGroupRequest;
 use App\Http\Requests\UpdateLocationRequest;
 use App\Http\Requests\SendSosAlertRequest;
@@ -17,7 +19,9 @@ use App\Models\GroupMember;
 use App\Services\GroupService;
 use App\Utils\ApiResponse;
 use App\Helpers\LangHelper;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 class GroupController extends Controller
 {
@@ -36,12 +40,15 @@ class GroupController extends Controller
         try {
             $user = $request->user();
 
+            $now = now()->toDateTimeString();
+
             $groups = Group::whereHas('members', function($query) use ($user) {
                 $query->where('user_id', $user->id)
                     ->where('status', 'active');
             })
             ->with([
                 'owner',
+                'locations',
                 'groupMembers' => function($query) {
                     $query->where('status', 'active')->with('user');
                 },
@@ -53,6 +60,23 @@ class GroupController extends Controller
                 },
                 'outOfRangeMembers as out_of_range_count'
             ])
+            ->orderByRaw(
+                'CASE
+                    WHEN activates_at IS NOT NULL AND activates_at > ? THEN 1
+                    WHEN is_active = 1 THEN 0
+                    ELSE 2
+                END ASC',
+                [$now]
+            )
+            ->orderByRaw(
+                'CASE
+                    WHEN activates_at IS NOT NULL AND activates_at > ? THEN activates_at
+                    ELSE NULL
+                END ASC',
+                [$now]
+            )
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
             ->get();
 
             return ApiResponse::success(LangHelper::msg('groups_fetched'), GroupResource::collection($groups));
@@ -165,6 +189,63 @@ class GroupController extends Controller
     }
 
     /**
+     * Update group active status (owner only)
+     */
+    public function updateStatus(UpdateGroupStatusRequest $request, $id)
+    {
+        try {
+            $group = Group::find($id);
+
+            if (!$group) {
+                return ApiResponse::send(Response::HTTP_NOT_FOUND, LangHelper::msg('group_not_found'));
+            }
+
+            if ($group->owner_id !== $request->user()->id) {
+                return ApiResponse::forbidden(LangHelper::msg('group_only_owner'));
+            }
+
+            $activatesAt = $request->filled('activates_at')
+                ? Carbon::parse($request->input('activates_at'))
+                : null;
+
+            if ($activatesAt !== null) {
+                $group->update([
+                    'is_active' => false,
+                    'activates_at' => $activatesAt,
+                ]);
+            } elseif ($request->boolean('is_active')) {
+                $group->update([
+                    'is_active' => true,
+                    'activates_at' => null,
+                ]);
+            } else {
+                $group->update([
+                    'is_active' => false,
+                    'activates_at' => null,
+                ]);
+            }
+
+            $group->load([
+                'owner',
+                'locations',
+                'groupMembers' => function ($query) {
+                    $query->where('status', 'active')->with('user');
+                },
+                'activeSosAlerts.user',
+            ])->loadCount([
+                'members as active_members_count' => function ($query) {
+                    $query->where('status', 'active');
+                },
+                'outOfRangeMembers as out_of_range_count',
+            ]);
+
+            return ApiResponse::success(LangHelper::msg('group_status_updated'), new GroupResource($group));
+        } catch (\Exception $e) {
+            return ApiResponse::error(LangHelper::msg('group_status_update_failed') . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Delete group
      */
     public function destroy(Request $request, $id)
@@ -237,6 +318,60 @@ class GroupController extends Controller
     }
 
     /**
+     * Acknowledge a member's out-of-range alert (group owner only)
+     */
+    public function acknowledgeAlert(Request $request, $id, $userId)
+    {
+        try {
+            $group = Group::find($id);
+
+            if (!$group) {
+                return ApiResponse::send(Response::HTTP_NOT_FOUND, LangHelper::msg('group_not_found'));
+            }
+
+            if ($group->owner_id !== $request->user()->id) {
+                return ApiResponse::forbidden(LangHelper::msg('group_only_owner'));
+            }
+
+            $member = GroupMember::where('group_id', $group->id)
+                ->where('user_id', $userId)
+                ->where('status', 'active')
+                ->first();
+
+            if (!$member) {
+                return ApiResponse::send(Response::HTTP_NOT_FOUND, LangHelper::msg('group_member_not_found'));
+            }
+
+            $data = $this->groupService->acknowledgeAlert($group, $member);
+
+            return ApiResponse::success(LangHelper::msg('group_alert_acknowledged'), $data);
+        } catch (\Exception $e) {
+            return ApiResponse::error(LangHelper::msg('group_alert_acknowledge_failed') . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Batch-update authenticated user's location across all active groups
+     */
+    public function updateLocations(UpdateLocationRequest $request)
+    {
+        try {
+            $results = $this->groupService->updateLocationsForUser(
+                $request->user()->id,
+                (float) $request->latitude,
+                (float) $request->longitude
+            );
+
+            return ApiResponse::success(
+                LangHelper::msg('location_updated'),
+                $results
+            );
+        } catch (\Exception $e) {
+            return ApiResponse::error(LangHelper::msg('location_update_failed') . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Update member location
      */
     public function updateLocation(UpdateLocationRequest $request, $id)
@@ -253,6 +388,8 @@ class GroupController extends Controller
                 LangHelper::msg('location_updated'),
                 new GroupLocationResource($location)
             );
+        } catch (GroupInactiveException $e) {
+            return ApiResponse::validationError($e->getMessage());
         } catch (\Exception $e) {
             return ApiResponse::error(LangHelper::msg('location_update_failed') . ': ' . $e->getMessage());
         }

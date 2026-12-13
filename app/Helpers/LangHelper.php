@@ -334,6 +334,34 @@ class LangHelper
                 'en' => 'Only the group owner can perform this action.',
                 'ar' => 'يمكن لمالك المجموعة فقط القيام بهذا الإجراء.'
             ],
+            'group_status_updated' => [
+                'en' => 'Group status updated successfully.',
+                'ar' => 'تم تحديث حالة المجموعة بنجاح.'
+            ],
+            'group_status_update_failed' => [
+                'en' => 'Failed to update group status.',
+                'ar' => 'فشل تحديث حالة المجموعة.'
+            ],
+            'group_inactive' => [
+                'en' => 'This group is currently inactive.',
+                'ar' => 'هذه المجموعة غير نشطة حالياً.'
+            ],
+            'group_is_active_required' => [
+                'en' => 'Group active status is required.',
+                'ar' => 'حالة تفعيل المجموعة مطلوبة.'
+            ],
+            'group_is_active_boolean' => [
+                'en' => 'Group active status must be true or false.',
+                'ar' => 'يجب أن تكون حالة تفعيل المجموعة صحيحة أو خاطئة.'
+            ],
+            'group_activates_at_date' => [
+                'en' => 'Activation date must be a valid date.',
+                'ar' => 'يجب أن يكون تاريخ التفعيل تاريخاً صالحاً.'
+            ],
+            'group_activates_at_after' => [
+                'en' => 'Activation date must be in the future.',
+                'ar' => 'يجب أن يكون تاريخ التفعيل في المستقبل.'
+            ],
 
             // Group Members
             'group_joined' => [
@@ -383,6 +411,18 @@ class LangHelper
             'group_members_no_permission' => [
                 'en' => 'You do not have permission to view group members.',
                 'ar' => 'ليس لديك صلاحية لعرض أعضاء هذه المجموعة.'
+            ],
+            'group_member_not_found' => [
+                'en' => 'Group member not found.',
+                'ar' => 'العضو غير موجود في هذه المجموعة.'
+            ],
+            'group_alert_acknowledged' => [
+                'en' => 'Alert acknowledged successfully.',
+                'ar' => 'تم تأكيد استلام التنبيه بنجاح.'
+            ],
+            'group_alert_acknowledge_failed' => [
+                'en' => 'Failed to acknowledge alert.',
+                'ar' => 'فشل تأكيد استلام التنبيه.'
             ],
 
             // Invite Codes
@@ -854,6 +894,36 @@ class LangHelper
             'unauthorized' => [
                 'en' => 'Unauthorized access.',
                 'ar' => 'وصول غير مصرح به.'
+            ],
+
+            // User Notifications Inbox
+            'user_notifications_fetched' => [
+                'en' => 'Notifications retrieved successfully.',
+                'ar' => 'تم جلب الإشعارات بنجاح.'
+            ],
+            'user_notifications_unread_count_fetched' => [
+                'en' => 'Unread notifications count retrieved successfully.',
+                'ar' => 'تم جلب عدد الإشعارات غير المقروءة بنجاح.'
+            ],
+            'user_notification_marked_read' => [
+                'en' => 'Notification marked as read.',
+                'ar' => 'تم تحديد الإشعار كمقروء.'
+            ],
+            'user_notifications_marked_all_read' => [
+                'en' => 'All notifications marked as read.',
+                'ar' => 'تم تحديد جميع الإشعارات كمقروءة.'
+            ],
+            'user_notification_deleted' => [
+                'en' => 'Notification deleted successfully.',
+                'ar' => 'تم حذف الإشعار بنجاح.'
+            ],
+            'user_notifications_deleted' => [
+                'en' => 'All notifications deleted successfully.',
+                'ar' => 'تم حذف جميع الإشعارات بنجاح.'
+            ],
+            'user_notification_not_found' => [
+                'en' => 'Notification not found.',
+                'ar' => 'الإشعار غير موجود.'
             ],
 
         ];

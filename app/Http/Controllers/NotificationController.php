@@ -41,7 +41,8 @@ class NotificationController extends Controller
                 $user->fcm_token,
                 $request->title,
                 $request->body,
-                $request->data ?? []
+                $request->data ?? [],
+                $user->id
             );
 
             return response()->json([

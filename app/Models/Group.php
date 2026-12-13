@@ -18,13 +18,63 @@ class Group extends Model
         'safety_radius',
         'notifications_enabled',
         'is_active',
+        'activates_at',
     ];
 
     protected $casts = [
         'safety_radius' => 'integer',
         'notifications_enabled' => 'boolean',
         'is_active' => 'boolean',
+        'activates_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::saving(function (Group $group): void {
+            if ($group->activates_at !== null && $group->activates_at->isFuture()) {
+                $group->is_active = false;
+            }
+        });
+    }
+
+    /**
+     * Derived group status: scheduled, active, or inactive.
+     */
+    public function status(): string
+    {
+        if ($this->activates_at !== null && $this->activates_at->isFuture()) {
+            return 'scheduled';
+        }
+
+        if ($this->is_active) {
+            return 'active';
+        }
+
+        return 'inactive';
+    }
+
+    /**
+     * Accessor exposing derived status via $group->status.
+     */
+    public function getStatusAttribute(): string
+    {
+        return $this->status();
+    }
+
+    /**
+     * Whole calendar days until scheduled activation (never negative), or null when not scheduled.
+     */
+    public function daysUntilActivation(): ?int
+    {
+        if ($this->status() !== 'scheduled' || $this->activates_at === null) {
+            return null;
+        }
+
+        return max(
+            0,
+            (int) now()->startOfDay()->diffInDays($this->activates_at->copy()->startOfDay())
+        );
+    }
 
     /**
      * Group owner
@@ -102,6 +152,36 @@ class Group extends Model
     public function groupMembers()
     {
         return $this->hasMany(GroupMember::class);
+    }
+
+    /**
+     * Get the owner's latest location updated_at timestamp.
+     */
+    public function getOwnerLocationUpdatedAt(): ?\Carbon\Carbon
+    {
+        if ($this->relationLoaded('locations')) {
+            $ownerLocation = $this->locations
+                ->where('user_id', $this->owner_id)
+                ->sortByDesc('updated_at')
+                ->first();
+
+            return $ownerLocation?->updated_at;
+        }
+
+        if ($this->relationLoaded('groupMembers')) {
+            $ownerMember = $this->groupMembers->firstWhere('user_id', $this->owner_id);
+            if ($ownerMember && $ownerMember->relationLoaded('locations')) {
+                return $ownerMember->locations
+                    ->where('group_id', $this->id)
+                    ->sortByDesc('updated_at')
+                    ->first()?->updated_at;
+            }
+        }
+
+        return $this->locations()
+            ->where('user_id', $this->owner_id)
+            ->latest('updated_at')
+            ->first()?->updated_at;
     }
 }
 

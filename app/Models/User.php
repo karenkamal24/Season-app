@@ -83,6 +83,11 @@ class User extends Authenticatable implements FilamentUser
         return $this->hasMany(\App\Models\VendorService::class, 'user_id');
     }
 
+    public function userNotifications()
+    {
+        return $this->hasMany(\App\Models\UserNotification::class, 'user_id');
+    }
+
     /**
      * Check if user is online (active within last 5 minutes)
      */

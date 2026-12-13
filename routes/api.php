@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\Location\CityController;
 use App\Http\Controllers\Api\Emergency\EmergencyController;
 use App\Http\Controllers\Api\QR\UserQrController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\Api\UserNotificationController;
 use App\Http\Controllers\Api\Group\GroupController;
 use App\Http\Controllers\Api\BagTypeController;
 use App\Http\Controllers\Api\TravelBagController;
@@ -110,16 +111,28 @@ Route::middleware('auth:sanctum')->prefix('notifications')->group(function () {
     Route::post('/send-to-multiple', [NotificationController::class, 'sendToMultiple']);
 });
 
+Route::middleware('auth:sanctum')->prefix('user-notifications')->group(function () {
+    Route::get('/', [UserNotificationController::class, 'index']);
+    Route::get('/unread-count', [UserNotificationController::class, 'unreadCount']);
+    Route::post('/read-all', [UserNotificationController::class, 'markAllAsRead']);
+    Route::post('/{id}/read', [UserNotificationController::class, 'markAsRead'])->whereNumber('id');
+    Route::delete('/', [UserNotificationController::class, 'destroyAll']);
+    Route::delete('/{id}', [UserNotificationController::class, 'destroy'])->whereNumber('id');
+});
+
 Route::middleware('auth:sanctum')->prefix('groups')->group(function () {
     Route::get('/', [GroupController::class, 'index']);
     Route::post('/', [GroupController::class, 'store']);
+    Route::post('/join', [GroupController::class, 'join']);
+    Route::post('/locations', [GroupController::class, 'updateLocations']);
     Route::get('/{id}', [GroupController::class, 'show']);
     Route::put('/{id}', [GroupController::class, 'update']);
+    Route::patch('/{id}/status', [GroupController::class, 'updateStatus']);
     Route::delete('/{id}', [GroupController::class, 'destroy']);
-    Route::post('/join', [GroupController::class, 'join']);
     Route::post('/{id}/leave', [GroupController::class, 'leave']);
     Route::get('/{id}/members', [GroupController::class, 'members']);
     Route::delete('/{groupId}/members/{userId}', [GroupController::class, 'removeMember']);
+    Route::post('/{id}/members/{userId}/acknowledge-alert', [GroupController::class, 'acknowledgeAlert']);
     Route::post('/{id}/location', [GroupController::class, 'updateLocation']);
     Route::post('/{id}/sos', [GroupController::class, 'sendSos']);
     Route::post('/{groupId}/sos/{alertId}/resolve', [GroupController::class, 'resolveSos']);

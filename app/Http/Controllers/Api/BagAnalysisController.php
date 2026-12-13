@@ -48,7 +48,7 @@ class BagAnalysisController extends Controller
 
             // Check if there's a recent analysis (within 2 hours) that still matches the bag
             if (!$request->boolean('force_reanalysis') && $bag->latestAnalysis) {
-                $analysisAge = now()->diffInHours($bag->latestAnalysis->created_at);
+                $analysisAge = $bag->latestAnalysis->created_at->diffInHours(now());
 
                 if ($analysisAge < 2 && !$this->isAnalysisStale($bag, $bag->latestAnalysis)) {
                     // Return cached analysis if it's less than 2 hours old and bag hasn't changed

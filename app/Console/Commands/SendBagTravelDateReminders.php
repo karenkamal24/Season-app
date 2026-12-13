@@ -71,7 +71,7 @@ class SendBagTravelDateReminders extends Command
 
                     // Format travel date
                     $travelDate = Carbon::parse($bag->departure_date);
-                    $daysUntilTravel = Carbon::now()->diffInDays($travelDate, false);
+                    $daysUntilTravel = (int) Carbon::now()->startOfDay()->diffInDays($travelDate->copy()->startOfDay(), false);
                     
                     // Prepare notification messages
                     if ($userLang === 'en') {

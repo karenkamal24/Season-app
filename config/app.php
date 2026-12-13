@@ -137,6 +137,18 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Season App Deep Links & Store URLs
+    |--------------------------------------------------------------------------
+    */
 
+    'season' => [
+        'invite_base_url' => env('SEASON_INVITE_BASE_URL', 'https://seasonksa.com'),
+        // TODO: Set SEASON_PLAY_STORE_URL in .env to the real Google Play listing URL once published.
+        'play_store_url' => env('SEASON_PLAY_STORE_URL', ''),
+        // TODO: Set SEASON_APP_STORE_URL in .env to the real Apple App Store listing URL once published.
+        'app_store_url' => env('SEASON_APP_STORE_URL', ''),
+    ],
 
 ];
