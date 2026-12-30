@@ -49,7 +49,7 @@ class TravelBagResource extends JsonResource
         return [
             'bag_id' => $this->id,
             'bag_name' => $lang === 'ar'
-                ? ($this->name_ar ?? ($bagType ? $bagType->name_ar : null) ?? 'شنطة الشحن الرئيسية')
+                ? ($this->name_ar ?? ($bagType ? $bagType->name_ar : null) ?? 'حقيبة الشحن الرئيسية')
                 : ($this->name_en ?? ($bagType ? $bagType->name_en : null) ?? 'Main Cargo Bag'),
             'bag_type' => $bagType ? $bagType->id : ($this->bag_type_id ?? 1), // Default to ID 1 (main cargo)
             'bag_type_id' => $this->bag_type_id,

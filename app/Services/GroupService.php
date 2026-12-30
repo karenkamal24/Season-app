@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\GroupActionException;
 use App\Exceptions\GroupInactiveException;
 use App\Models\Group;
 use App\Models\GroupMember;
@@ -12,6 +13,7 @@ use App\Models\UserNotification;
 use App\Helpers\LangHelper;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
 
@@ -19,6 +21,9 @@ class GroupService
 {
     public const CENTER_STALE_MINUTES = 10;
     public const REMINDER_INTERVAL_MINUTES = 5;
+
+    /** Largest GPS error (meters) that may be deducted from a measured distance. */
+    public const MAX_ACCURACY_ALLOWANCE_METERS = 30;
 
     /**
      * Build the incident key for an out-of-range incident.
@@ -74,7 +79,7 @@ class GroupService
     {
         do {
             $code = 'SEASON-' . strtoupper(Str::random(6));
-        } while (Group::where('invite_code', $code)->exists());
+        } while (Group::withTrashed()->where('invite_code', $code)->exists());
 
         return $code;
     }
@@ -114,6 +119,8 @@ class GroupService
             'qr_code' => $this->generateQRCode($inviteCode),
             'safety_radius' => $data['safety_radius'] ?? 100,
             'notifications_enabled' => $data['notifications_enabled'] ?? true,
+            // Set explicitly: the database default is not reflected on the returned model.
+            'is_active' => true,
         ]);
 
         // Add owner as member
@@ -143,7 +150,7 @@ class GroupService
 
         if ($existing) {
             if ($existing->status === 'active') {
-                throw new \Exception(LangHelper::msg('group_already_member'));
+                throw new GroupActionException(LangHelper::msg('group_already_member'));
             }
             // Rejoin if previously left
             $existing->update(['status' => 'active', 'joined_at' => now()]);
@@ -166,7 +173,7 @@ class GroupService
      * Calculates distance between user and group owner/admin
      * Takes action if distance exceeds safety radius
      */
-    public function updateLocation($groupId, $userId, $latitude, $longitude)
+    public function updateLocation($groupId, $userId, $latitude, $longitude, ?float $accuracy = null)
     {
         $group = Group::with('owner')->findOrFail($groupId);
 
@@ -180,7 +187,13 @@ class GroupService
             ->with('user')
             ->firstOrFail();
 
-        $result = $this->applyLocationUpdate($group, $member, (float) $latitude, (float) $longitude);
+        $result = $this->applyLocationUpdate(
+            $group,
+            $member,
+            (float) $latitude,
+            (float) $longitude,
+            accuracy: $accuracy
+        );
 
         return $result['location'];
     }
@@ -190,7 +203,12 @@ class GroupService
      *
      * @return array<int, array{group_id: int, is_within_radius: bool, distance_from_center: float|null, safety_radius: int, center_stale: bool}>
      */
-    public function updateLocationsForUser(int $userId, float $latitude, float $longitude): array
+    public function updateLocationsForUser(
+        int $userId,
+        float $latitude,
+        float $longitude,
+        ?float $accuracy = null
+    ): array
     {
         $memberships = GroupMember::where('user_id', $userId)
             ->where('status', 'active')
@@ -243,7 +261,8 @@ class GroupService
                 $latitude,
                 $longitude,
                 $ownerLocation,
-                true
+                true,
+                $accuracy
             );
 
             $results[] = [
@@ -299,7 +318,9 @@ class GroupService
         float $latitude,
         float $longitude,
         ?GroupLocation $preloadedOwnerLocation = null,
-        bool $hasPreloadedOwnerLocation = false
+        bool $hasPreloadedOwnerLocation = false,
+        ?float $accuracy = null,
+        bool $isNewFix = true
     ): array {
         $groupId = $group->id;
         $userId = $member->user_id;
@@ -349,8 +370,9 @@ class GroupService
                     $longitude
                 );
 
-                // Check if distance exceeds safety radius
-                $isWithinRadius = $distance <= $group->safety_radius;
+                // GPS error close to the radius would otherwise keep a member who is back marked as outside
+                $allowance = min(max($accuracy ?? 0.0, 0.0), self::MAX_ACCURACY_ALLOWANCE_METERS);
+                $isWithinRadius = ($distance - $allowance) <= $group->safety_radius;
 
                 Log::info('Member location updated - distance calculated', [
                     'group_id' => $groupId,
@@ -361,13 +383,14 @@ class GroupService
                     'distance_meters' => $distance,
                     'safety_radius_meters' => $group->safety_radius,
                     'is_within_radius' => $isWithinRadius,
-                    'exceeds_radius' => $distance > $group->safety_radius,
+                    'exceeds_radius' => !$isWithinRadius,
+                    'accuracy_meters' => $accuracy,
                 ]);
             }
         }
 
         // Update or Create location record (one row per user per group)
-        $location = GroupLocation::updateOrCreate(
+        $saveLocation = fn () => GroupLocation::updateOrCreate(
             [
                 'group_id' => $groupId,
                 'user_id' => $userId,
@@ -375,19 +398,21 @@ class GroupService
             [
                 'latitude' => $latitude,
                 'longitude' => $longitude,
+                'accuracy' => $accuracy,
                 'distance_from_center' => $distance,
                 'is_within_radius' => $isWithinRadius,
             ]
         );
 
-        if (!$location->wasChanged() && !$location->wasRecentlyCreated) {
+        // A recalculation is not a new fix, so it must not make an old position look fresh
+        $location = $isNewFix ? $saveLocation() : GroupLocation::withoutTimestamps($saveLocation);
+
+        if ($isNewFix && !$location->wasChanged() && !$location->wasRecentlyCreated) {
             $location->touch();
         }
 
         // Update member status
-        $updateData = [
-            'last_location_update' => $now,
-        ];
+        $updateData = $isNewFix ? ['last_location_update' => $now] : [];
 
         // Owner/Admin never goes out of range, so skip notification logic
         if ($isOwner) {
@@ -426,6 +451,7 @@ class GroupService
 
                     $this->sendSafetyRadiusAlarm($group, $member, $distance, $incidentKey, false);
                     $this->sendOutOfRangeNotification($group, $member->user, $distance, $incidentKey);
+                    $this->sendSelfOutOfRangeNotification($group, $member, $distance, $incidentKey);
                     $updateData['last_notification_sent_at'] = $now;
                 }
             } elseif (!$wasInRange && !$isNowInRange) {
@@ -479,12 +505,56 @@ class GroupService
 
         $member->update($updateData);
 
+        if ($isOwner) {
+            $this->recalculateMembersFromCenter($group, $location);
+        }
+
         return [
             'location' => $location,
             'is_within_radius' => $isWithinRadius,
             'distance_from_center' => $distance,
             'center_stale' => !$isOwner && !$hasFreshCenter,
         ];
+    }
+
+    /**
+     * Re-evaluate every member with a fresh position after the group center moved.
+     */
+    protected function recalculateMembersFromCenter(Group $group, GroupLocation $center): void
+    {
+        $members = GroupMember::where('group_id', $group->id)
+            ->where('user_id', '!=', $group->owner_id)
+            ->where('status', 'active')
+            ->with('user')
+            ->get();
+
+        if ($members->isEmpty()) {
+            return;
+        }
+
+        $locations = GroupLocation::where('group_id', $group->id)
+            ->whereIn('user_id', $members->pluck('user_id'))
+            ->get()
+            ->keyBy('user_id');
+
+        foreach ($members as $member) {
+            $location = $locations->get($member->user_id);
+
+            if (!$location || self::isCenterStale($location->updated_at)) {
+                continue;
+            }
+
+            $this->applyLocationUpdate(
+                $group,
+                $member,
+                (float) $location->latitude,
+                (float) $location->longitude,
+                $center,
+                true,
+                $location->accuracy !== null ? (float) $location->accuracy : null,
+                false
+            );
+        }
     }
 
     /**
@@ -596,6 +666,8 @@ class GroupService
 
             if ($notification->type === 'safety_radius_alert') {
                 $body = $this->formatSafetyRadiusAlertBody($memberName, $formattedDistance, $lang);
+            } elseif ($notification->type === 'self_out_of_range') {
+                $body = $this->formatSelfOutOfRangeBody($group->name, $formattedDistance, $lang);
             } else {
                 $formattedRadius = self::formatDistance((float) $group->safety_radius, $lang);
                 $body = $this->formatOutOfRangeBody($memberName, $formattedDistance, $formattedRadius, $lang);
@@ -771,6 +843,79 @@ class GroupService
     }
 
     /**
+     * Format the body telling a member that they themselves left the safety radius.
+     */
+    protected function formatSelfOutOfRangeBody(string $groupName, string $formattedDistance, string $lang): string
+    {
+        return $lang === 'en'
+            ? "You are outside the safety radius of \"{$groupName}\" ({$formattedDistance} from the owner)."
+            : "أنت خارج نطاق الأمان لمجموعة «{$groupName}» (على بُعد {$formattedDistance} من المالك).";
+    }
+
+    /**
+     * Tell the out-of-range member themselves (initial incident only).
+     */
+    protected function sendSelfOutOfRangeNotification(
+        Group $group,
+        GroupMember $member,
+        float $distance,
+        string $incidentKey
+    ): void {
+        $lang = $member->user->preferred_language ?? 'ar';
+
+        $this->notifyUser(
+            $member->user,
+            $lang === 'en' ? 'You are out of range' : 'أنت خارج النطاق',
+            $this->formatSelfOutOfRangeBody($group->name, self::formatDistance($distance, $lang), $lang),
+            [
+                'type' => 'self_out_of_range',
+                'group_id' => (string) $group->id,
+                'group_name' => $group->name,
+                'distance' => (string) (int) round($distance),
+                'safety_radius' => (string) $group->safety_radius,
+                'timestamp' => now()->toIso8601String(),
+            ],
+            $incidentKey
+        );
+    }
+
+    /**
+     * Push and record a notification for one user. A push failure never breaks the calling action.
+     */
+    protected function notifyUser(
+        ?User $user,
+        string $title,
+        string $body,
+        array $data,
+        ?string $incidentKey = null
+    ): void {
+        if (!$user) {
+            return;
+        }
+
+        try {
+            if ($user->fcm_token) {
+                app(FirebaseService::class)->sendToDevice(
+                    $user->fcm_token,
+                    $title,
+                    $body,
+                    $data,
+                    $user->id,
+                    true,
+                    $incidentKey
+                );
+            } else {
+                app(NotificationRecorder::class)->recordForToken('', $title, $body, $data, $user->id, $incidentKey);
+            }
+        } catch (\Exception $e) {
+            Log::error('Failed to send group notification: ' . $e->getMessage(), [
+                'type' => $data['type'] ?? null,
+                'user_id' => $user->id,
+            ]);
+        }
+    }
+
+    /**
      * Send back-in-range notification to the owner and all other active members.
      */
     protected function sendBackInRangeNotification(
@@ -911,20 +1056,103 @@ class GroupService
     }
 
     /**
-     * Leave group
+     * Delete a group. Members keep a "deleted" entry until they remove it from their list.
+     */
+    public function deleteGroup($groupId, $ownerId): void
+    {
+        $group = Group::where('id', $groupId)
+            ->where('owner_id', $ownerId)
+            ->firstOrFail();
+
+        $members = GroupMember::where('group_id', $group->id)
+            ->where('user_id', '!=', $ownerId)
+            ->where('status', 'active')
+            ->with('user')
+            ->get();
+
+        DB::transaction(function () use ($group, $ownerId): void {
+            // Positions and SOS alerts must not outlive the group
+            GroupLocation::where('group_id', $group->id)->delete();
+            GroupSosAlert::where('group_id', $group->id)->delete();
+
+            GroupMember::where('group_id', $group->id)->update([
+                'is_within_radius' => true,
+                'out_of_range_since' => null,
+                'alert_acknowledged_at' => null,
+                'last_notification_sent_at' => null,
+            ]);
+            GroupMember::where('group_id', $group->id)
+                ->where('user_id', $ownerId)
+                ->update(['status' => 'left']);
+
+            $group->update(['is_active' => false, 'activates_at' => null]);
+            $group->delete();
+        });
+
+        foreach ($members as $member) {
+            $lang = $member->user?->preferred_language ?? 'ar';
+
+            $this->notifyUser(
+                $member->user,
+                $lang === 'en' ? 'Group deleted' : 'تم حذف المجموعة',
+                $lang === 'en'
+                    ? "The owner deleted the group \"{$group->name}\"."
+                    : "حذف المالك مجموعة «{$group->name}».",
+                [
+                    'type' => 'group_deleted',
+                    'group_id' => (string) $group->id,
+                    'group_name' => $group->name,
+                    'timestamp' => now()->toIso8601String(),
+                ]
+            );
+        }
+    }
+
+    /**
+     * Leave group, or remove a deleted group from the member's list.
+     * Safe to repeat: leaving a group the user is no longer in succeeds.
      */
     public function leaveGroup($groupId, $userId)
     {
         $member = GroupMember::where('group_id', $groupId)
             ->where('user_id', $userId)
             ->where('status', 'active')
-            ->firstOrFail();
+            ->with('user')
+            ->first();
+
+        if (!$member) {
+            return true;
+        }
 
         if ($member->role === 'owner') {
-            throw new \Exception(LangHelper::msg('group_owner_cannot_leave'));
+            throw new GroupActionException(LangHelper::msg('group_owner_cannot_leave'));
         }
 
         $member->update(['status' => 'left']);
+
+        // Null when the group is already deleted: nobody is left to notify
+        $group = Group::with('owner')->find($groupId);
+
+        if ($group) {
+            $lang = $group->owner?->preferred_language ?? 'ar';
+            $memberName = $member->user->name ?? '';
+
+            $this->notifyUser(
+                $group->owner,
+                $lang === 'en' ? 'Member left the group' : 'مغادرة عضو',
+                $lang === 'en'
+                    ? "{$memberName} left the group \"{$group->name}\"."
+                    : "غادر {$memberName} مجموعة «{$group->name}».",
+                [
+                    'type' => 'member_left',
+                    'group_id' => (string) $group->id,
+                    'group_name' => $group->name,
+                    'user_id' => (string) $userId,
+                    'user_name' => $memberName,
+                    'timestamp' => now()->toIso8601String(),
+                ]
+            );
+        }
 
         return true;
     }
@@ -941,13 +1169,30 @@ class GroupService
         $member = GroupMember::where('group_id', $groupId)
             ->where('user_id', $memberUserId)
             ->where('status', 'active')
+            ->with('user')
             ->firstOrFail();
 
         if ($member->role === 'owner') {
-            throw new \Exception(LangHelper::msg('group_cannot_remove_owner'));
+            throw new GroupActionException(LangHelper::msg('group_cannot_remove_owner'));
         }
 
         $member->update(['status' => 'removed']);
+
+        $lang = $member->user?->preferred_language ?? 'ar';
+
+        $this->notifyUser(
+            $member->user,
+            $lang === 'en' ? 'Removed from group' : 'تمت إزالتك من المجموعة',
+            $lang === 'en'
+                ? "The owner removed you from the group \"{$group->name}\"."
+                : "أزالك المالك من مجموعة «{$group->name}».",
+            [
+                'type' => 'member_removed',
+                'group_id' => (string) $group->id,
+                'group_name' => $group->name,
+                'timestamp' => now()->toIso8601String(),
+            ]
+        );
 
         return true;
     }

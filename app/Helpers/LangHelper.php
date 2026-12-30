@@ -217,7 +217,7 @@ class LangHelper
             ],
             'phone_regex' => [
                 'en' => 'Phone number must start with + and include country code.',
-                'ar' => 'يجب أن يبدأ رقم الهاتف بـ + ويتضمن كود الدولة.'
+                'ar' => 'يجب أن يبدأ رقم الهاتف بـ + ويتضمن رمز الدولة.'
             ],
             'phone_unique' => [
                 'en' => 'This phone number is already registered.',
@@ -390,7 +390,7 @@ class LangHelper
             ],
             'group_member_removed' => [
                 'en' => 'Member removed from group successfully.',
-                'ar' => 'تم إزالة العضو من المجموعة بنجاح.'
+                'ar' => 'تمت إزالة العضو من المجموعة بنجاح.'
             ],
             'group_member_remove_failed' => [
                 'en' => 'Failed to remove member from group.',
@@ -432,11 +432,11 @@ class LangHelper
             ],
             'group_invite_invalid' => [
                 'en' => 'Invalid or expired invite code.',
-                'ar' => 'كود الدعوة غير صحيح أو منتهي الصلاحية.'
+                'ar' => 'رمز الدعوة غير صحيح أو منتهي الصلاحية.'
             ],
             'group_invite_code_required' => [
                 'en' => 'Invite code is required.',
-                'ar' => 'كود الدعوة مطلوب.'
+                'ar' => 'رمز الدعوة مطلوب.'
             ],
 
             // Location Tracking
@@ -643,7 +643,7 @@ class LangHelper
             ],
             'item_added' => [
                 'en' => 'Item added successfully',
-                'ar' => 'تم إضافة الغرض بنجاح'
+                'ar' => 'تمت إضافة الغرض بنجاح'
             ],
             'item_updated' => [
                 'en' => 'Item updated successfully',
@@ -691,11 +691,11 @@ class LangHelper
             ],
             'item_added_to_bag' => [
                 'en' => 'Item added to bag successfully.',
-                'ar' => 'تم إضافة العنصر إلى الحقيبة بنجاح.'
+                'ar' => 'تمت إضافة العنصر إلى الحقيبة بنجاح.'
             ],
             'item_added_to_bag_with_name' => [
                 'en' => 'Item added to :bag_name successfully.',
-                'ar' => 'تم إضافة العنصر إلى :bag_name بنجاح.'
+                'ar' => 'تمت إضافة العنصر إلى :bag_name بنجاح.'
             ],
             'cannot_add_more_weight_exceeded' => [
                 'en' => 'Cannot add more. Maximum weight limit exceeded.',
@@ -707,11 +707,11 @@ class LangHelper
             ],
             'item_removed_from_bag' => [
                 'en' => 'Item removed from bag successfully.',
-                'ar' => 'تم إزالة العنصر من الحقيبة بنجاح.'
+                'ar' => 'تمت إزالة العنصر من الحقيبة بنجاح.'
             ],
             'item_removed_from_bag_with_name' => [
                 'en' => 'Item removed from :bag_name successfully.',
-                'ar' => 'تم إزالة العنصر من :bag_name بنجاح.'
+                'ar' => 'تمت إزالة العنصر من :bag_name بنجاح.'
             ],
             'quantity_exceeds_available' => [
                 'en' => 'Quantity to remove exceeds available quantity.',

@@ -77,8 +77,8 @@ class ActivateScheduledGroups extends Command
                         $title = "Group {$group->name} is now active";
                         $body = "Group {$group->name} is now active. Location tracking is enabled.";
                     } else {
-                        $title = "تم تفعيل الجروب {$group->name}";
-                        $body = "تم تفعيل الجروب {$group->name} وهو نشط الآن.";
+                        $title = "تم تفعيل المجموعة {$group->name}";
+                        $body = "تم تفعيل المجموعة {$group->name} وهي نشطة الآن.";
                     }
 
                     $data = [

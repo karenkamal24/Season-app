@@ -14,6 +14,7 @@ class GroupLocation extends Model
         'user_id',
         'latitude',
         'longitude',
+        'accuracy',
         'distance_from_center',
         'is_within_radius',
     ];
@@ -21,6 +22,7 @@ class GroupLocation extends Model
     protected $casts = [
         'latitude' => 'decimal:8',
         'longitude' => 'decimal:8',
+        'accuracy' => 'decimal:2',
         'distance_from_center' => 'decimal:2',
         'is_within_radius' => 'boolean',
     ];

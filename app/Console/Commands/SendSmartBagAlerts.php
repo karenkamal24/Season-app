@@ -117,8 +117,8 @@ class SendSmartBagAlerts extends Command
 
         // Prepare notification data
         $title = $alert['severity'] === 'high' 
-            ? '⚠️ تنبيه هام: حقيبة السفر'
-            : '📋 تذكير: حقيبة السفر';
+            ? '⚠️ تنبيه مهم بشأن حقيبتك'
+            : '📋 تذكير بحقيبتك';
 
         $body = $alert['message'];
 

@@ -250,7 +250,7 @@ class GeminiAIService
             try {
                 $response = $this->generateContent($prompt, [
                     'maxOutputTokens' => 8192,
-                    'temperature' => 0.5,
+                    'temperature' => 0.2,
                 ], 60);
 
                 // لو الرد اتقطع
@@ -305,13 +305,13 @@ class GeminiAIService
 
         $itemsList = collect($items)->map(function ($item) {
             $essential = ($item['essential'] ?? false) ? '[ضروري]' : '';
-            return "- {$item['name']} ({$item['weight']} كجم) - {$item['category']} {$essential}";
+            return "- [{$item['id']}] {$item['name']} × {$item['quantity']} ({$item['weight']} كجم) - {$item['category']} {$essential}";
         })->join("\n");
 
         return <<<PROMPT
-أنت مساعد ذكي لتنظيم حقائب السفر. حلل الحقيبة وأعد JSON فقط بدون أي نص إضافي.
+أنت مساعد ذكي لتنظيم الحقائب بجميع أنواعها. حلل الحقيبة وأعد JSON فقط بدون أي نص إضافي.
 
-رحلة: {$tripDetails['type']} - {$tripDetails['duration']} أيام - {$tripDetails['destination']} - {$tripDetails['departureDate']}
+نوع الحقيبة: {$tripDetails['type']} - {$tripDetails['duration']} أيام - {$tripDetails['destination']} - {$tripDetails['departureDate']}
 وزن: {$totalWeight}/{$tripDetails['maxWeight']} كجم
 
 الأغراض الحالية:
@@ -322,6 +322,10 @@ class GeminiAIService
 - اقترح بدائل أخف وزناً
 - لا تحذف أغراض ضرورية
 - رحلة عمل تحتاج ملابس رسمية
+- اكتب جميع النصوص بالعربية الفصحى، ولا تذكر السفر إذا كان نوع الحقيبة لا يتعلق به (مثل الجيم)
+- missing_items قائمة شاملة ونهائية: اذكر كل الأغراض الناقصة المناسبة لنوع الحقيبة ومدتها دفعة واحدة، بعد مراجعة كل الفئات (ملابس، أحذية، مستندات، أدوية وعناية، إلكترونيات، نظافة شخصية، أغراض خاصة بالنشاط)
+- لا تقترح في missing_items غرضًا موجودًا في الأغراض الحالية
+- item_id_in_bag هو المعرّف المكتوب بين قوسين مربعين بجانب الغرض، انسخه كما هو
 
 أعد JSON بهذه المفاتيح فقط:
 - analysis_id: معرف فريد

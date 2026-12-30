@@ -265,8 +265,8 @@ class FirebaseService
 
     /**
      * Send safety radius alarm notification (for group admin only)
-     * Uses data-only messages (NO notification object) for full client control
-     * This ensures guaranteed alarm sound playback
+     * Android gets a data-only message so the app can ring its own looping alarm.
+     * iOS shows nothing for a data-only message while the app is closed, so it gets a visible alert.
      */
     public function sendSafetyRadiusAlarm(
         $fcmToken,
@@ -306,6 +306,16 @@ class FirebaseService
             'body' => $body,
         ]);
 
+        $apnsHeaders = [
+            'apns-push-type' => 'alert',
+            'apns-priority' => '10',
+        ];
+
+        if (!empty($data['group_id']) && !empty($data['user_id'])) {
+            // Same identifier the iOS app uses to clear the alert once the member is back
+            $apnsHeaders['apns-collapse-id'] = "safety_radius_{$data['group_id']}_{$data['user_id']}";
+        }
+
         $message = [
             'message' => [
                 'token' => $fcmToken,
@@ -315,10 +325,17 @@ class FirebaseService
                     'priority' => 'high', // High priority for immediate delivery
                 ],
                 'apns' => [
+                    'headers' => $apnsHeaders,
                     'payload' => [
                         'aps' => [
-                            'sound' => 'default', // Required for iOS alarm sound
-                            'interruption-level' => 'critical', // Critical level for alarm
+                            'alert' => [
+                                'title' => (string) $title,
+                                'body' => (string) $body,
+                            ],
+                            'sound' => 'default',
+                            'category' => 'SAFETY_RADIUS_ALARM',
+                            // "critical" needs an Apple entitlement the app does not have
+                            'interruption-level' => 'time-sensitive',
                             'badge' => 1,
                         ]
                     ]

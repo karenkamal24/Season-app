@@ -33,6 +33,7 @@ class GroupScheduledActivationTest extends TestCase
             '2026_12_13_010000_add_incident_fields_to_group_members_table.php',
             '2026_12_13_010001_add_incident_key_to_user_notifications_table.php',
             '2026_12_13_020000_add_activates_at_to_groups_table.php',
+            '2026_12_29_000000_add_soft_deletes_and_location_accuracy_to_groups.php',
         ] as $file) {
             (require database_path('migrations/' . $file))->up();
         }
@@ -134,7 +135,7 @@ class GroupScheduledActivationTest extends TestCase
         $this->assertSame((string) $dueGroup->id, $ownerMessage['data']['group_id']);
         $this->assertSame('Makkah Trip', $ownerMessage['data']['group_name']);
         $this->assertArrayHasKey('notification_id', $ownerMessage['data']);
-        $this->assertStringContainsString('تم تفعيل الجروب Makkah Trip', $ownerMessage['notification']['title']);
+        $this->assertStringContainsString('تم تفعيل المجموعة Makkah Trip', $ownerMessage['notification']['title']);
 
         $memberMessage = $messagesByToken->get('member-en-fcm-token');
         $this->assertSame('group_activated', $memberMessage['data']['type']);

@@ -20,6 +20,7 @@ class Bag extends Model
         'duration',
         'destination',
         'departure_date',
+        'departure_time',
         'max_weight',
         'total_weight',
         'status',

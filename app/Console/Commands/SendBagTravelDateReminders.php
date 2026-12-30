@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Bag;
 use App\Jobs\SendPushNotification;
+use App\Support\BagWording;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -42,6 +43,7 @@ class SendBagTravelDateReminders extends Command
             // We check for bags that have departure_date exactly on the target date
             $bags = Bag::whereDate('departure_date', '=', $targetDateStart->format('Y-m-d'))
                 ->whereNotNull('departure_date')
+                ->whereNotIn('status', ['completed', 'cancelled'])
                 ->whereHas('user', function ($query) {
                     $query->whereNotNull('fcm_token');
                 })
@@ -73,33 +75,14 @@ class SendBagTravelDateReminders extends Command
                     $travelDate = Carbon::parse($bag->departure_date);
                     $daysUntilTravel = (int) Carbon::now()->startOfDay()->diffInDays($travelDate->copy()->startOfDay(), false);
                     
-                    // Prepare notification messages
-                    if ($userLang === 'en') {
-                        $title = '✈️ Travel Reminder';
-                        
-                        if ($daysUntilTravel == 0) {
-                            $body = "Your travel is today! Don't forget to complete your bag '{$bag->name}' before departure.";
-                        } elseif ($daysUntilTravel == 1) {
-                            $body = "Your travel is tomorrow ({$travelDate->format('M d, Y')})! Complete your bag '{$bag->name}' before departure.";
-                        } else {
-                            $body = "Your travel is in {$daysUntilTravel} days ({$travelDate->format('M d, Y')}). Don't forget to complete your bag '{$bag->name}'.";
-                        }
-                    } else {
-                        $title = '✈️ تذكير السفر';
-                        
-                        // Format date in Arabic
-                        $dateStr = $travelDate->format('Y-m-d');
-                        $dateParts = explode('-', $dateStr);
-                        $formattedDate = "{$dateParts[2]}/{$dateParts[1]}/{$dateParts[0]}";
-                        
-                        if ($daysUntilTravel == 0) {
-                            $body = "سفرك اليوم! لا تنسى إكمال حقيبتك '{$bag->name}' قبل المغادرة.";
-                        } elseif ($daysUntilTravel == 1) {
-                            $body = "سفرك غداً ({$formattedDate})! أكمل حقيبتك '{$bag->name}' قبل المغادرة.";
-                        } else {
-                            $body = "سفرك بعد {$daysUntilTravel} يوم ({$formattedDate}). لا تنسى إكمال حقيبتك '{$bag->name}'.";
-                        }
-                    }
+                    $title = BagWording::reminderTitle($bag->trip_type, $userLang);
+                    $body = BagWording::reminderBody(
+                        $bag->trip_type,
+                        $bag->name,
+                        $daysUntilTravel,
+                        $travelDate->format($userLang === 'en' ? 'M d, Y' : 'd/m/Y'),
+                        $userLang
+                    );
 
                     // Prepare notification data
                     $data = [

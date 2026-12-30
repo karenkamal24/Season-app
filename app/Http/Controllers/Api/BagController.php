@@ -98,6 +98,7 @@ class BagController extends Controller
                 'duration' => $request->duration,
                 'destination' => $request->destination,
                 'departure_date' => $request->departure_date,
+                'departure_time' => $request->departure_time,
                 'max_weight' => $request->max_weight ?? 20.00,
                 'status' => $request->status ?? 'draft',
                 'preferences' => $request->preferences ?? [],

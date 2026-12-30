@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\Group;
 
+use App\Exceptions\GroupActionException;
 use App\Exceptions\GroupInactiveException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CreateGroupRequest;
@@ -20,7 +21,10 @@ use App\Services\GroupService;
 use App\Utils\ApiResponse;
 use App\Helpers\LangHelper;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
 class GroupController extends Controller
@@ -33,6 +37,24 @@ class GroupController extends Controller
     }
 
     /**
+     * Map an exception to a response the user can understand. Technical details only go to the log.
+     */
+    private function failure(\Throwable $e, string $messageKey, string $notFoundKey = 'group_not_found'): JsonResponse
+    {
+        if ($e instanceof ModelNotFoundException) {
+            return ApiResponse::send(Response::HTTP_NOT_FOUND, LangHelper::msg($notFoundKey));
+        }
+
+        if ($e instanceof GroupActionException) {
+            return ApiResponse::validationError($e->getMessage());
+        }
+
+        Log::error('Group action failed', ['action' => $messageKey, 'exception' => $e]);
+
+        return ApiResponse::error(LangHelper::msg($messageKey));
+    }
+
+    /**
      * Get all user's groups
      */
     public function index(Request $request)
@@ -42,7 +64,8 @@ class GroupController extends Controller
 
             $now = now()->toDateTimeString();
 
-            $groups = Group::whereHas('members', function($query) use ($user) {
+            // Deleted groups stay listed (status: deleted) until the member removes them
+            $groups = Group::withTrashed()->whereHas('members', function($query) use ($user) {
                 $query->where('user_id', $user->id)
                     ->where('status', 'active');
             })
@@ -62,6 +85,7 @@ class GroupController extends Controller
             ])
             ->orderByRaw(
                 'CASE
+                    WHEN deleted_at IS NOT NULL THEN 2
                     WHEN activates_at IS NOT NULL AND activates_at > ? THEN 1
                     WHEN is_active = 1 THEN 0
                     ELSE 2
@@ -81,7 +105,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('groups_fetched'), GroupResource::collection($groups));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('groups_fetch_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'groups_fetch_failed');
         }
     }
 
@@ -102,7 +126,7 @@ class GroupController extends Controller
 
             return ApiResponse::created(LangHelper::msg('group_created'), new GroupResource($group));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_create_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_create_failed');
         }
     }
 
@@ -114,8 +138,8 @@ class GroupController extends Controller
         try {
             $user = $request->user();
 
-            // 🔹 تحميل الجروب بكل العلاقات المطلوبة
-            $group = Group::with([
+            // 🔹 تحميل المجموعة بكل العلاقات المطلوبة
+            $group = Group::withTrashed()->with([
                 'owner',
                 'groupMembers' => function ($query) {
                     $query->where('status', 'active')
@@ -131,7 +155,7 @@ class GroupController extends Controller
             ])
             ->findOrFail($id);
 
-            // 🔹 التأكد أن المستخدم عضو فعّال في الجروب
+            // 🔹 التأكد أن المستخدم عضو فعّال في المجموعة
             $isMember = $group->members()
                 ->where('user_id', $user->id)
                 ->where('status', 'active')
@@ -155,9 +179,7 @@ class GroupController extends Controller
             );
 
         } catch (\Exception $e) {
-            return ApiResponse::error(
-                LangHelper::msg('group_fetch_failed') . ': ' . $e->getMessage()
-            );
+            return $this->failure($e, 'group_fetch_failed');
         }
     }
 
@@ -184,7 +206,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('group_updated'), new GroupResource($group));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_update_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_update_failed');
         }
     }
 
@@ -241,7 +263,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('group_status_updated'), new GroupResource($group));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_status_update_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_status_update_failed');
         }
     }
 
@@ -253,15 +275,11 @@ class GroupController extends Controller
         try {
             $user = $request->user();
 
-            $group = Group::where('id', $id)
-                ->where('owner_id', $user->id)
-                ->firstOrFail();
-
-            $group->delete();
+            $this->groupService->deleteGroup($id, $user->id);
 
             return ApiResponse::success(LangHelper::msg('group_deleted'));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_delete_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_delete_failed');
         }
     }
 
@@ -285,7 +303,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('group_joined'), new GroupResource($group));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_join_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_join_failed');
         }
     }
 
@@ -299,7 +317,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('group_left'));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_leave_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_leave_failed');
         }
     }
 
@@ -313,7 +331,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('group_member_removed'));
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_member_remove_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_member_remove_failed');
         }
     }
 
@@ -346,7 +364,7 @@ class GroupController extends Controller
 
             return ApiResponse::success(LangHelper::msg('group_alert_acknowledged'), $data);
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_alert_acknowledge_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_alert_acknowledge_failed');
         }
     }
 
@@ -359,7 +377,8 @@ class GroupController extends Controller
             $results = $this->groupService->updateLocationsForUser(
                 $request->user()->id,
                 (float) $request->latitude,
-                (float) $request->longitude
+                (float) $request->longitude,
+                $request->filled('accuracy') ? (float) $request->accuracy : null
             );
 
             return ApiResponse::success(
@@ -367,7 +386,7 @@ class GroupController extends Controller
                 $results
             );
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('location_update_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'location_update_failed');
         }
     }
 
@@ -381,7 +400,8 @@ class GroupController extends Controller
                 $id,
                 $request->user()->id,
                 $request->latitude,
-                $request->longitude
+                $request->longitude,
+                $request->filled('accuracy') ? (float) $request->accuracy : null
             );
 
             return ApiResponse::success(
@@ -391,7 +411,7 @@ class GroupController extends Controller
         } catch (GroupInactiveException $e) {
             return ApiResponse::validationError($e->getMessage());
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('location_update_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'location_update_failed');
         }
     }
 
@@ -432,7 +452,7 @@ class GroupController extends Controller
                 GroupMemberResource::collection($members)
             );
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_members_fetch_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'group_members_fetch_failed');
         }
     }
 
@@ -457,7 +477,7 @@ class GroupController extends Controller
                 new GroupSosAlertResource($alert)
             );
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('sos_send_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'sos_send_failed');
         }
     }
 
@@ -492,7 +512,7 @@ class GroupController extends Controller
                 new GroupSosAlertResource($alert)
             );
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('sos_resolve_failed') . ': ' . $e->getMessage());
+            return $this->failure($e, 'sos_resolve_failed');
         }
     }
 
@@ -521,7 +541,7 @@ class GroupController extends Controller
                 'invite_code' => $group->invite_code,
             ]);
         } catch (\Exception $e) {
-            return ApiResponse::error(LangHelper::msg('group_invite_invalid'));
+            return $this->failure($e, 'group_invite_invalid', 'group_invite_invalid');
         }
     }
 }

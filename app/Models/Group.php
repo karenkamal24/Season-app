@@ -4,10 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Group extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     protected $fillable = [
         'name',
@@ -38,10 +39,14 @@ class Group extends Model
     }
 
     /**
-     * Derived group status: scheduled, active, or inactive.
+     * Derived group status: deleted, scheduled, active, or inactive.
      */
     public function status(): string
     {
+        if ($this->trashed()) {
+            return 'deleted';
+        }
+
         if ($this->activates_at !== null && $this->activates_at->isFuture()) {
             return 'scheduled';
         }

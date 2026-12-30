@@ -28,6 +28,7 @@ class StoreBagRequest extends FormRequest
             'duration' => ['required', 'integer', 'min:1', 'max:365'],
             'destination' => ['required', 'string', 'max:255'],
             'departure_date' => ['required', 'date', 'after_or_equal:today'],
+            'departure_time' => ['nullable', 'date_format:H:i'],
             'max_weight' => ['required', 'numeric', 'min:0', 'max:999.99'],
             'status' => ['sometimes', Rule::in(['draft', 'in_progress', 'completed', 'cancelled'])],
             'preferences' => ['sometimes', 'array'],
@@ -60,6 +61,7 @@ class StoreBagRequest extends FormRequest
             'destination.required' => 'وجهة السفر مطلوبة',
             'departure_date.required' => 'تاريخ المغادرة مطلوب',
             'departure_date.after_or_equal' => 'تاريخ المغادرة يجب أن يكون اليوم أو في المستقبل',
+            'departure_time.date_format' => 'وقت المغادرة غير صحيح',
             'max_weight.required' => 'الحد الأقصى للوزن مطلوب',
             'max_weight.min' => 'الحد الأقصى للوزن يجب أن يكون أكبر من صفر',
         ];

@@ -18,9 +18,9 @@ class BagTypesSeeder extends Seeder
         \App\Models\BagType::create([
             'id' => 1,
             'name_en' => 'Main Cargo Bag',
-            'name_ar' => 'شنطة الشحن الرئيسية',
+            'name_ar' => 'حقيبة الشحن الرئيسية',
             'description_en' => 'Large suitcase for checked luggage',
-            'description_ar' => 'شنطة كبيرة للأمتعة المشحونة',
+            'description_ar' => 'حقيبة كبيرة للأمتعة المشحونة',
             'default_max_weight' => 23.0,
             'is_active' => true,
         ]);
@@ -28,7 +28,7 @@ class BagTypesSeeder extends Seeder
         \App\Models\BagType::create([
             'id' => 2,
             'name_en' => 'Backpack',
-            'name_ar' => 'شنطة ظهر',
+            'name_ar' => 'حقيبة ظهر',
             'description_en' => 'Hand luggage that goes on the plane',
             'description_ar' => 'حقيبة اليد التي تصعد بها الطائرة',
             'default_max_weight' => 8.0,

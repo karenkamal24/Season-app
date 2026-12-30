@@ -34,6 +34,7 @@ class GroupTrackingAndStatusTest extends TestCase
             '2026_12_13_010000_add_incident_fields_to_group_members_table.php',
             '2026_12_13_010001_add_incident_key_to_user_notifications_table.php',
             '2026_12_13_020000_add_activates_at_to_groups_table.php',
+            '2026_12_29_000000_add_soft_deletes_and_location_accuracy_to_groups.php',
         ] as $file) {
             (require database_path('migrations/' . $file))->up();
         }
@@ -41,7 +42,7 @@ class GroupTrackingAndStatusTest extends TestCase
 
     public function test_single_inbox_row_per_incident_across_repeated_out_of_range_updates(): void
     {
-        $this->freezeTime();
+        $this->freezeSecond();
         $this->fakeFirebaseHttp();
 
         $owner = User::factory()->create([
@@ -65,7 +66,7 @@ class GroupTrackingAndStatusTest extends TestCase
 
         $this->withToken($memberA->createToken('mobile')->plainTextToken);
 
-        // 1st out-of-range update (~1.6 km away) -> 1 alarm to owner + 1 out_of_range to memberB
+        // 1st out-of-range update (~1.6 km away) -> 1 alarm to owner + 1 out_of_range to memberB + 1 self_out_of_range to memberA
         $startedAt = now()->copy();
         $expectedIncidentKey = GroupService::outOfRangeIncidentKey($group->id, $memberA->id, $startedAt);
 
@@ -74,7 +75,7 @@ class GroupTrackingAndStatusTest extends TestCase
             'longitude' => 46.6753,
         ])->assertOk();
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
 
         $memberRecord = GroupMember::where('group_id', $group->id)
             ->where('user_id', $memberA->id)
@@ -89,7 +90,10 @@ class GroupTrackingAndStatusTest extends TestCase
         $memberBInbox = UserNotification::where('user_id', $memberB->id)->get();
         $this->assertCount(1, $ownerInbox);
         $this->assertCount(1, $memberBInbox);
-        $this->assertSame(0, UserNotification::where('user_id', $memberA->id)->count());
+        $this->assertSame(
+            ['self_out_of_range'],
+            UserNotification::where('user_id', $memberA->id)->pluck('type')->all()
+        );
 
         $ownerRow = $ownerInbox->first();
         $memberBRow = $memberBInbox->first();
@@ -114,8 +118,8 @@ class GroupTrackingAndStatusTest extends TestCase
             'longitude' => 46.6753,
         ])->assertOk();
 
-        // Still only the initial 2 pushes (no repeat push to owner or memberB)
-        Http::assertSentCount(2);
+        // Still only the initial 3 pushes (no repeat push to anyone)
+        Http::assertSentCount(3);
 
         // Still 1 row per recipient (same IDs), bodies updated, updated_at touched, read_at preserved
         $this->assertSame(1, UserNotification::where('user_id', $owner->id)->count());
@@ -134,7 +138,7 @@ class GroupTrackingAndStatusTest extends TestCase
 
     public function test_reminder_sent_only_to_owner_after_five_minutes_and_not_recorded_in_inbox(): void
     {
-        $this->freezeTime();
+        $this->freezeSecond();
         $this->fakeFirebaseHttp();
 
         $owner = User::factory()->create([
@@ -167,7 +171,7 @@ class GroupTrackingAndStatusTest extends TestCase
             'longitude' => 46.6753,
         ])->assertOk();
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
         $this->assertSame(1, UserNotification::where('user_id', $owner->id)->count());
         $this->assertSame(1, UserNotification::where('user_id', $memberB->id)->count());
 
@@ -180,7 +184,7 @@ class GroupTrackingAndStatusTest extends TestCase
             'longitude' => 46.6753,
         ])->assertOk();
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
 
         // After 1 more minute (5 minutes total) -> owner-only DATA-ONLY reminder, NOT recorded in inbox
         $this->travel(1)->minutes();
@@ -191,10 +195,10 @@ class GroupTrackingAndStatusTest extends TestCase
             'longitude' => 46.6753,
         ])->assertOk();
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
 
         $requests = Http::recorded();
-        $reminderMessage = $requests[2][0]['message'];
+        $reminderMessage = $requests[3][0]['message'];
 
         $this->assertSame('owner-fcm-token', $reminderMessage['token']);
         $this->assertArrayNotHasKey('notification', $reminderMessage);
@@ -226,12 +230,12 @@ class GroupTrackingAndStatusTest extends TestCase
             'longitude' => 46.6753,
         ])->assertOk();
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(4);
     }
 
     public function test_acknowledge_endpoint_is_owner_only_marks_owner_inbox_read_and_stops_reminders(): void
     {
-        $this->freezeTime();
+        $this->freezeSecond();
         $this->fakeFirebaseHttp();
 
         $owner = User::factory()->create(['fcm_token' => 'owner-fcm-token', 'preferred_language' => 'en']);
@@ -249,7 +253,7 @@ class GroupTrackingAndStatusTest extends TestCase
                 'longitude' => 46.6753,
             ])->assertOk();
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
 
         $ownerRow = UserNotification::where('user_id', $owner->id)->firstOrFail();
         $memberBRow = UserNotification::where('user_id', $memberB->id)->firstOrFail();
@@ -293,13 +297,13 @@ class GroupTrackingAndStatusTest extends TestCase
                 'longitude' => 46.6753,
             ])->assertOk();
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
         $this->assertNotNull($ownerRow->fresh()->read_at);
     }
 
     public function test_back_in_range_notifies_owner_and_members_and_clears_incident_state(): void
     {
-        $this->freezeTime();
+        $this->freezeSecond();
         $this->fakeFirebaseHttp();
 
         $owner = User::factory()->create(['fcm_token' => 'owner-fcm-token', 'preferred_language' => 'en']);
@@ -323,7 +327,7 @@ class GroupTrackingAndStatusTest extends TestCase
             ->postJson("/api/groups/{$group->id}/members/{$memberA->id}/acknowledge-alert")
             ->assertOk();
 
-        Http::assertSentCount(2);
+        Http::assertSentCount(3);
 
         // 2. Return back within safety radius
         $this->travel(2)->minutes();
@@ -337,10 +341,10 @@ class GroupTrackingAndStatusTest extends TestCase
                 'longitude' => 46.6753,
             ])->assertOk();
 
-        // 2 initial pushes + 2 back_in_range pushes (owner + memberB)
-        Http::assertSentCount(4);
+        // 3 initial pushes + 2 back_in_range pushes (owner + memberB)
+        Http::assertSentCount(5);
 
-        $backRequests = collect(Http::recorded())->slice(2)->values();
+        $backRequests = collect(Http::recorded())->slice(3)->values();
         $backTokens = $backRequests->map(fn ($entry) => $entry[0]['message']['token'])->sort()->values()->all();
         $this->assertSame(['member-b-fcm-token', 'owner-fcm-token'], $backTokens);
 
@@ -370,7 +374,7 @@ class GroupTrackingAndStatusTest extends TestCase
 
     public function test_batch_locations_endpoint_updates_active_groups_and_skips_inactive_and_left_groups(): void
     {
-        $this->freezeTime();
+        $this->freezeSecond();
         $this->fakeFirebaseHttp();
 
         $user = User::factory()->create(['name' => 'Traveler', 'fcm_token' => 'traveler-token']);
@@ -458,9 +462,10 @@ class GroupTrackingAndStatusTest extends TestCase
         $this->assertSame(0, GroupLocation::where('group_id', $inactiveGroup->id)->where('user_id', $user->id)->count());
         $this->assertSame(0, GroupLocation::where('group_id', $leftGroup->id)->where('user_id', $user->id)->count());
 
-        // Only activeOutOfRange's owner received an alert push
-        Http::assertSentCount(1);
-        $this->assertSame('owner-out-token', Http::recorded()[0][0]['message']['token']);
+        // Only activeOutOfRange's owner and the member who left its range were alerted
+        Http::assertSentCount(2);
+        $tokens = collect(Http::recorded())->map(fn ($entry) => $entry[0]['message']['token']);
+        $this->assertContains('owner-out-token', $tokens);
 
         // Validation error on invalid coordinates
         $this->postJson('/api/groups/locations', [
@@ -532,7 +537,7 @@ class GroupTrackingAndStatusTest extends TestCase
 
     public function test_stationary_owner_location_update_refreshes_updated_at_and_prevents_stale_center(): void
     {
-        $this->freezeTime();
+        $this->freezeSecond();
         $this->fakeFirebaseHttp();
 
         $owner = User::factory()->create(['fcm_token' => 'owner-fcm-token', 'preferred_language' => 'en']);

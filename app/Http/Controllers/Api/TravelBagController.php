@@ -449,8 +449,8 @@ class TravelBagController extends Controller
                     ],
                     'bag_status' => $result['travel_bag']->is_ready ? 'ready' : 'not_ready',
                     'message' => $result['travel_bag']->is_ready
-                        ? (LangHelper::msg('travel_date_set_bag_ready') ?? 'تم تحديد موعد السفر. الشنطة جاهزة وسيتم إرسال التذكير في الموعد المحدد.')
-                        : (LangHelper::msg('travel_date_set_bag_not_ready') ?? 'تم تحديد موعد السفر. سيتم إرسال التذكير فقط عندما تكون الشنطة جاهزة (ممتلئة).'),
+                        ? (LangHelper::msg('travel_date_set_bag_ready') ?? 'تم تحديد موعد السفر. الحقيبة جاهزة وسيتم إرسال التذكير في الموعد المحدد.')
+                        : (LangHelper::msg('travel_date_set_bag_not_ready') ?? 'تم تحديد موعد السفر. سيتم إرسال التذكير فقط عندما تكون الحقيبة جاهزة (ممتلئة).'),
                 ]
             );
         } catch (NotFoundHttpException $e) {

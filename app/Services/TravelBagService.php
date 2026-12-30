@@ -14,6 +14,11 @@ use Carbon\Carbon;
 
 class TravelBagService
 {
+    private const NOT_FULL_TITLE = 'Your travel bag is not full yet | حقيبة السفر غير مكتملة بعد';
+
+    /** Title of reminders saved before the wording changed; still needed to find them. */
+    private const LEGACY_NOT_FULL_TITLE = 'Your travel bag is not full yet | شنطة السفر لسه مش كاملة';
+
     /**
      * Get or create travel bag for authenticated user by bag type
      */
@@ -480,7 +485,7 @@ class TravelBagService
             $notes = "Your trip is scheduled on {$date} at {$time}. This reminder will be sent only when your bag is ready (full).";
         } else {
             $title = 'تذكير برحلتك لهذه الحقيبة';
-            $notes = "رحلتك مجدولة بتاريخ {$date} الساعة {$time}. سيتم إرسال هذا التذكير فقط عندما تكون الشنطة جاهزة (ممتلئة).";
+            $notes = "رحلتك مجدولة بتاريخ {$date} الساعة {$time}. سيتم إرسال هذا التذكير فقط عندما تكون الحقيبة جاهزة (ممتلئة).";
         }
 
         $reminder = Reminder::create([
@@ -619,12 +624,12 @@ class TravelBagService
             return;
         }
 
-        $title = 'Your travel bag is not full yet | شنطة السفر لسه مش كاملة';
+        $title = self::NOT_FULL_TITLE;
 
         $existing = Reminder::where('user_id', $user->id)
             ->where('recurrence', 'daily')
             ->where('status', 'active')
-            ->where('title', $title)
+            ->whereIn('title', [self::NOT_FULL_TITLE, self::LEGACY_NOT_FULL_TITLE])
             ->first();
 
         if ($existing) {
@@ -643,7 +648,7 @@ class TravelBagService
             'timezone' => 'Africa/Cairo',
             'recurrence' => 'daily',
             'notes' => "Your travel bag is not full yet. You still have space to add more items.\n" .
-                "شنطة السفر بتاعتك لسه مش كاملة، لسه في مساحة تضيف حاجات تانية.",
+                "حقيبة السفر غير مكتملة بعد، ولا تزال هناك مساحة لإضافة أغراض أخرى.",
             'status' => 'active',
         ]);
     }
@@ -658,12 +663,10 @@ class TravelBagService
             return;
         }
 
-        $title = 'Your travel bag is not full yet | شنطة السفر لسه مش كاملة';
-
         Reminder::where('user_id', $user->id)
             ->where('recurrence', 'daily')
             ->where('status', 'active')
-            ->where('title', $title)
+            ->whereIn('title', [self::NOT_FULL_TITLE, self::LEGACY_NOT_FULL_TITLE])
             ->update(['status' => 'completed']);
     }
 }

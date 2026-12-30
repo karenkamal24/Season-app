@@ -23,6 +23,7 @@ class BagResource extends JsonResource
             'duration' => $this->duration,
             'destination' => $this->destination,
             'departure_date' => $this->departure_date->format('Y-m-d'),
+            'departure_time' => $this->departure_time,
             'max_weight' => (float) $this->max_weight,
             'total_weight' => (float) $this->total_weight,
             'weight_percentage' => $this->weight_percentage,
